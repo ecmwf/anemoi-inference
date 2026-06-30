@@ -10,7 +10,7 @@
 import logging
 from typing import Any
 
-import earthkit.data as ekd
+import numpy as np
 
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata

@@ -15,9 +15,8 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-import earthkit.data as ekd
-import numpy as np
-from anemoi.transform.variables import Variable
+from anemoi.transform import Field
+from anemoi.transform import FieldList
 
 from anemoi.inference.fields import LABEL_TYPES
 from anemoi.inference.fields import field_from_grib_keys
@@ -27,7 +26,44 @@ from anemoi.inference.types import State
 LOG = logging.getLogger(__name__)
 
 
-def wrap_state(state: State, typed_variables: dict[str, Variable]) -> ekd.FieldList:
+def _create_state_field(name: str, values: FloatArray, state: State) -> Field:
+    """Create an earthkit Field from a state field.
+
+    Parameters
+    ----------
+    name : str
+        The name of the field.
+    values : FloatArray
+        The values of the field.
+    state : State
+        The state information associated with the field.
+
+    Returns
+    -------
+    Field
+        The created field.
+    """
+    labels = {"name": name}
+    # Add serialisable state entries as labels
+    for k, v in state.items():
+        if isinstance(v, (str, int, float, bool)):
+            labels[k] = v
+
+    return Field.from_components(
+        values=values,
+        parameter={"variable": name},
+        labels=labels,
+    )
+
+
+# Keep StateField as a marker so unwrap_state can detect pass-through fields
+class _StateFieldMarker:
+    """Marker to identify fields created from state dictionaries."""
+
+    pass
+
+
+def wrap_state(state: State) -> FieldList:
     """Transform a state dictionary into an earthkit.data field list.
 
     Parameters
@@ -39,7 +75,7 @@ def wrap_state(state: State, typed_variables: dict[str, Variable]) -> ekd.FieldL
 
     Returns
     -------
-    ekd.FieldList
+    FieldList
         The transformed field list.
     """
     assert isinstance(state["date"], datetime.datetime)  # Only works on single dates for now
@@ -72,12 +108,12 @@ def wrap_state(state: State, typed_variables: dict[str, Variable]) -> ekd.FieldL
     return ekd.create_fieldlist(fields)
 
 
-def unwrap_state(fields: ekd.FieldList, state: State, namer: Callable, flatten: bool = True) -> State:
+def unwrap_state(fields: FieldList, state: State, namer: Callable) -> State:
     """Transform a earthkit.data field list into a state dictionary.
 
     Parameters
     ----------
-    fields : ekd.FieldList
+    fields : FieldList
         The field list to be transformed.
     state : State
         The original state dictionary.
@@ -93,7 +129,7 @@ def unwrap_state(fields: ekd.FieldList, state: State, namer: Callable, flatten: 
     """
     new_fields = {}
 
-    # namer(field: ekd.Field, metadata: Dict[str, Any]) -> str:
+    # namer(field: Field, metadata: Dict[str, Any]) -> str:
 
     for n in fields:
         name = namer(n, get_metadata_dict(n))

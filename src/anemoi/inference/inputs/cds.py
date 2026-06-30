@@ -12,8 +12,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-import earthkit.data as ekd
-from earthkit.data import concat
+from anemoi.transform import FieldList
 from earthkit.data.utils.dates import to_datetime
 
 from anemoi.inference.context import Context
@@ -36,7 +35,7 @@ def retrieve(
     area: list[float] | str | None,
     dataset: str | dict[str, Any],
     **kwargs: Any,
-) -> ekd.FieldList:
+) -> FieldList:
     """Retrieve data from CDS.
 
     Parameters
@@ -70,7 +69,7 @@ def retrieve(
 
     pproc = postproc(grid, area)
 
-    result = ekd.from_source("empty").to_fieldlist()
+    result = FieldList()
     for r in requests:
         if isinstance(dataset, str):
             d = dataset
