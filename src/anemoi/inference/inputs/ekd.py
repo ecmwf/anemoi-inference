@@ -21,9 +21,6 @@ import numpy as np
 from anemoi.transform import Field
 from anemoi.transform import FieldList
 from anemoi.transform.variables import Variable
-from anemoi.utils.humanize import dict_to_human
-from anemoi.utils.timer import Timer
-from earthkit.data.utils.dates import to_datetime
 from numpy.typing import DTypeLike
 
 from anemoi.inference.context import Context
@@ -40,9 +37,75 @@ from ..input import Input
 
 LOG = logging.getLogger(__name__)
 
-# ecCodes `gridType` for GRIB fields whose grid cannot be described in MARS terms.
-# earthkit-data uses the same value internally (see `GribGeographyBuilder`).
-UNSTRUCTURED_GRID_TYPE = "unstructured_grid"
+
+def _get_metadata_dict(field: Any) -> dict[str, Any]:
+    """Build a metadata dictionary from a field for use with namer functions.
+
+    Extracts common metadata keys using the new component-based API,
+    falling back to raw metadata access for GRIB fields.
+
+    Parameters
+    ----------
+    field : Any
+        The field to extract metadata from.
+
+    Returns
+    -------
+    dict
+        A dictionary of metadata key-value pairs.
+    """
+    result = {}
+
+    # Try raw metadata first for GRIB-specific keys (param, levelist, levtype)
+    # These are preferred over component access because component access may
+    # return different values (e.g., parameter.variable() returns shortName
+    # which can differ from the GRIB param key)
+    for key in ("param", "levelist", "levtype", "shortName", "dataDate", "dataTime"):
+        try:
+            result[key] = field.metadata(key)
+        except (KeyError, TypeError, AttributeError):
+            pass
+
+    # Try component-based access for keys not yet found
+    for key, accessor in [
+        ("param", lambda f: f.parameter.variable()),
+        ("levelist", lambda f: f.vertical.level()),
+        ("levtype", lambda f: f.vertical.level_type()),
+        ("valid_datetime", lambda f: f.time.valid_datetime()),
+        ("base_datetime", lambda f: f.time.base_datetime()),
+        ("step", lambda f: f.time.step()),
+        ("number", lambda f: f.ensemble.member()),
+    ]:
+        if key not in result:
+            try:
+                result[key] = accessor(field)
+            except (AttributeError, KeyError, TypeError, NotImplementedError):
+                pass
+
+    return result
+
+
+def _name_fields(data: Any, namer: callable) -> Any:
+    """Apply a namer function to all fields and set labels.name.
+
+    Parameters
+    ----------
+    data : Any
+        The fieldlist to name.
+    namer : callable
+        The namer function: (field, metadata_dict) -> str.
+
+    Returns
+    -------
+    Any
+        A new fieldlist with labels.name set on each field.
+    """
+    named = []
+    for f in data:
+        md = _get_metadata_dict(f)
+        name = namer(f, md)
+        named.append(f.set(**{"labels.name": name}))
+    return FieldList.from_fields(named)
 
 
 def find_variable(data: FieldList, name: str, namer: callable, **kwargs: Any) -> FieldList:
@@ -314,8 +377,8 @@ class EkdInput(Input):
         if len(state["fields"]) == 0:
             raise ValueError("No input fields provided")
 
-        fields = self._filter_and_sort_by_variable(state["fields"])
-        check_data("Create input state", fields, self.variables, dates, self.metadata)
+        dates = sorted([FieldList.to_datetime(d) for d in dates])
+        date_to_index = {d.isoformat(): i for i, d in enumerate(dates)}
 
         date_to_index = {d.isoformat(): i for i, d in enumerate(dates)}
 
@@ -332,7 +395,7 @@ class EkdInput(Input):
                     dtype=dtype,
                 )
 
-            date_idx = date_to_index[to_datetime(valid_datetime).isoformat()]
+            date_idx = date_to_index[FieldList.to_datetime(valid_datetime).isoformat()]
 
             try:
                 state_fields[name][date_idx] = field.to_numpy(dtype=dtype, flatten=flatten)
@@ -592,7 +655,7 @@ class FieldlistInput(EkdInput):
             if not files:
                 LOG.warning("No files matched pattern %r", path)
                 return FieldList()  # type: ignore[reportReturnType]
-            return ekd.from_source("file", sorted(files)).to_fieldlist()  # type: ignore[reportReturnType]
+            return FieldList.from_source("file", sorted(files))  # type: ignore[reportReturnType]
 
         # Case 2: directory path -> search for files recursively
         if os.path.isdir(path):
@@ -603,7 +666,7 @@ class FieldlistInput(EkdInput):
             if not files:
                 LOG.warning("Directory %r contains no files which match patterns %r", path, self.patterns)
                 return FieldList()  # type: ignore[reportReturnType]
-            return ekd.from_source("file", files).to_fieldlist()  # type: ignore[reportReturnType]
+            return FieldList.from_source("file", files)  # type: ignore[reportReturnType]
 
         # Case 3: single file path
         try:
@@ -614,4 +677,4 @@ class FieldlistInput(EkdInput):
             LOG.warning("Path %r not found", path)
             return FieldList()  # type: ignore[reportReturnType]
 
-        return ekd.from_source("file", path).to_fieldlist()  # type: ignore[reportReturnType]
+        return FieldList.from_source("file", path)  # type: ignore[reportReturnType]

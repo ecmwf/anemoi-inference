@@ -12,8 +12,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from anemoi.utils.dates import as_timedelta
-from earthkit.data.utils.dates import to_datetime
+from anemoi.transform import FieldList
 
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
@@ -160,7 +159,6 @@ def retrieve(
     Any
         The retrieved data.
     """
-    from anemoi.transform import FieldList
 
     def _(r: DataRequest) -> str:
         mars = r.copy()
@@ -272,6 +270,13 @@ class MarsInput(GribInput):
         State
             The created input state.
         """
+        if date is None:
+            date = FieldList.to_datetime(-1)
+            LOG.warning("MarsInput: `date` parameter not provided, using yesterday's date: %s", date)
+
+        retrieve_date = date
+        if kwargs.get("select_reference_date"):
+            retrieve_date = self.reference_date
 
         return self._create_input_state(
             self.retrieve(

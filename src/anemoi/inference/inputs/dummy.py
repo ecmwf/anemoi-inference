@@ -19,6 +19,7 @@ from datetime import time
 from datetime import timezone
 
 import numpy as np
+from anemoi.transform import Field
 from anemoi.transform import FieldList
 
 from anemoi.inference.context import Context
@@ -119,11 +120,8 @@ class DummyInput(EkdInput):
             for date in dates:
                 x = float_hash(variable, dates[0] if is_constant_in_time else date)
 
-                field = field_from_grib_keys(
-                    np.ones(self.metadata.number_of_grid_points, dtype=np.float32) * x,
-                    keys,
-                    name=variable,
-                    valid_datetime=date,
+                field = Field.from_components(
+                    values=np.ones(self.metadata.number_of_grid_points, dtype=np.float32) * x,
                     geography={
                         "latitudes": latitudes,
                         "longitudes": longitudes,
@@ -131,7 +129,7 @@ class DummyInput(EkdInput):
                 )
                 result.append(field)
 
-        return ekd.create_fieldlist(result)
+        return FieldList.from_fields(result)
 
     def template_lookup(self, name: str) -> dict:
         """Lookup a template by name.

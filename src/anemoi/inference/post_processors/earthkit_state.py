@@ -79,33 +79,13 @@ def wrap_state(state: State) -> FieldList:
         The transformed field list.
     """
     assert isinstance(state["date"], datetime.datetime)  # Only works on single dates for now
-
-    # Scalar state entries travel with every field, as they did when the state was
-    # wrapped in a flat metadata dictionary.
-    state_labels = {k: v for k, v in state.items() if isinstance(v, LABEL_TYPES)}
-
-    # The grid of the state, so grid-dependent anemoi-transform filters (e.g. night_mask) work on the fields.
-    # earthkit-data checks it against the values, so it is only given to fields holding one value per grid
-    # point (not to fields holding several input steps).
-    latitudes, longitudes = state.get("latitudes"), state.get("longitudes")
-
-    def geography(values: Any) -> dict[str, Any] | None:
-        if latitudes is None or longitudes is None or np.size(values) != np.size(latitudes):
-            return None
-        return {"latitudes": latitudes, "longitudes": longitudes}
-
-    fields = [
-        field_from_grib_keys(
-            values,
-            typed_variables[name].grib_keys,
-            name=name,
-            valid_datetime=state["date"],
-            geography=geography(values),
-            labels=state_labels,
-        )
-        for name, values in state["fields"].items()
-    ]
-    return ekd.create_fieldlist(fields)
+    fields = []
+    for k, v in state["fields"].items():
+        f = _create_state_field(k, v, state)
+        # Tag the field so unwrap_state can detect it
+        f._state_field_marker = True
+        fields.append(f)
+    return FieldList.from_fields(fields)
 
 
 def unwrap_state(fields: FieldList, state: State, namer: Callable) -> State:
