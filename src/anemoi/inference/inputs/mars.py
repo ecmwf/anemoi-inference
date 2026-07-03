@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from anemoi.transform import FieldList
+from anemoi.transform.fields import to_datetime
 
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
@@ -271,7 +272,7 @@ class MarsInput(GribInput):
             The created input state.
         """
         if date is None:
-            date = FieldList.to_datetime(-1)
+            date = to_datetime(-1)
             LOG.warning("MarsInput: `date` parameter not provided, using yesterday's date: %s", date)
 
         retrieve_date = date
