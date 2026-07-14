@@ -229,20 +229,6 @@ class GribIoOutput(BaseGribOutput):
         **keys : Dict[str, Any]
             Additional keys for the message.
         """
-        # Make sure `name` is not in the keys, otherwise grib_encoding will fail
-        if template is not None and template.get("labels.name", default=None) is not None:
-            # We cannot clear the metadata...
-            class Dummy:
-                def __init__(self, template: Field) -> None:
-                    self.template = template
-                    self.handle = grib_handle(template)
-
-                def __repr__(self) -> str:
-                    return f"Dummy({self.template})"
-
-            template = Dummy(template)
-
-        # LOG.info("Writing message to %s %s", template, keys)
         try:
             self.collect_archive_requests(
                 self.output.write(
@@ -252,7 +238,6 @@ class GribIoOutput(BaseGribOutput):
                     check_nans=self.context.allow_nans,
                     missing_value=self.missing_value,
                 ),
-                template,
                 **keys,
             )
         except Exception as e:
@@ -266,15 +251,13 @@ class GribIoOutput(BaseGribOutput):
                 LOG.error("Message contains NaNs (%s, %s) (allow_nans=%s)", keys, template, self.context.allow_nans)
             raise
 
-    def collect_archive_requests(self, written: tuple, template: object, **keys: Any) -> None:
+    def collect_archive_requests(self, written: tuple, **keys: Any) -> None:
         """Collect archive requests.
 
         Parameters
         ----------
         written : tuple
             The written tuple.
-        template : object
-            The template object.
         **keys : Any
             Additional keys for the archive requests.
         """
