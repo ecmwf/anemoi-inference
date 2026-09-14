@@ -17,7 +17,7 @@ from collections.abc import Callable
 from collections.abc import Generator
 from enum import Enum
 from functools import cache
-from time import sleep
+from time import monotonic
 from typing import Any
 from typing import Literal
 from typing import get_args
@@ -317,6 +317,7 @@ class ParallelOutput(Output):
         output: Output | Any | None = None,
         num_writers: int = 1,
         chunk_strategy: CHUNK_STRATEGIES | dict[CHUNK_STRATEGIES, dict[str, Any]] = "by_worker",
+        dispatch_variables: list[str] | None = None,
         **kwargs: Any,
     ):
         """Initialise the ParallelOutput.
@@ -342,6 +343,8 @@ class ParallelOutput(Output):
             - `by_worker`, no additional arguments are needed.
             - `by_size`, requires an additional argument `fields_per_chunk` specifying the number of fields per chunk.
             - `by_metadata`, requires an additional argument `keys` specifying a list of metadata keys to keep in a chunk.
+        dispatch_variables : list[str] | None
+            Fields to send to writer processes. By default all fields are sent.
         **kwargs : Any
             Forwarded to the inner output.
         """
@@ -363,6 +366,7 @@ class ParallelOutput(Output):
             self.kwargs = kwargs
 
         self.output_config = output
+        self.dispatch_variables = frozenset(dispatch_variables) if dispatch_variables is not None else None
 
         # Writers are spawned in open() rather than here, because at
         # __init__ time the context may not yet have lead_time / time_step set.
@@ -437,6 +441,12 @@ class ParallelOutput(Output):
 
         Takes an optional 'message' argument to indicate the type of message being sent, which is used for control flow in the writer loop.
         """
+        if self.dispatch_variables is not None:
+            state = state.copy()
+            state["fields"] = {
+                name: values for name, values in state["fields"].items() if name in self.dispatch_variables
+            }
+
         grib_templates_bytes = self._get_or_serialise_grib_templates(state)
 
         for i, chunk in enumerate(self.chunking_func(state)):
@@ -588,10 +598,10 @@ class ParallelOutput(Output):
 
         LOG.info("ParallelOutput: waiting for writers to finish and exit...")
 
-        sleep(timeout_s)
-
         forcibly_teminated = False
+        deadline = monotonic() + timeout_s
         for i, process in enumerate(self._processes):
+            process.join(timeout=max(0, deadline - monotonic()))
             if process.is_alive():
                 LOG.warning(
                     "Writer %d did not exit within timeout, forcefully terminating - Data yet be written will be lost",

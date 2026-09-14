@@ -531,6 +531,7 @@ def _make_parallel_output(num_writers=2, chunking_func=None):
     po.reference_date = "2020-01-01"
     po._grib_templates_bytes_cache_key = None
     po._grib_templates_bytes_cache_value = None
+    po.dispatch_variables = None
     # default to one-chunk-per-worker, matching the "by_worker" strategy
     po.chunking_func = chunking_func or Chunker({}, num_writers).by_worker()
     return po
@@ -625,6 +626,18 @@ class TestParallelOutputDispatch:
         assert set(counts) == set(state["fields"].keys())
         assert all(c == 1 for c in counts.values())
 
+    def test_dispatch_variables_filters_before_queueing(self):
+        po = _make_parallel_output(num_writers=2)
+        po.dispatch_variables = frozenset({"field_1", "field_3"})
+        po._queues, po._processes = self._make_queues_and_processes(2)
+        po.dispatch_state_to_writers(_make_state(4), message=MessageType.STATE)
+
+        received = set()
+        for queue in po._queues:
+            payload, _ = queue.put.call_args.args[0]
+            received.update(payload["fields"])
+        assert received == {"field_1", "field_3"}
+
     def test_dead_writer_short_circuits_dispatch(self):
         po = _make_parallel_output(num_writers=2)
         po._queues, po._processes = self._make_queues_and_processes(2)
@@ -658,6 +671,17 @@ class TestParallelOutputWriterAliveCheck:
         po._processes = [MagicMock()]
         po._processes[0].is_alive.return_value = True
         po._check_writer_alive(0)
+
+    def test_shutdown_joins_writer_before_checking_timeout(self):
+        po = _make_parallel_output(num_writers=1)
+        po._queues = [MagicMock()]
+        po._processes = [MagicMock()]
+        po._processes[0].is_alive.side_effect = [True, False]
+
+        po._terminate_all_writers(timeout_s=10)
+
+        po._processes[0].join.assert_called_once()
+        po._processes[0].terminate.assert_not_called()
 
 
 class TestParallelOutputInit:

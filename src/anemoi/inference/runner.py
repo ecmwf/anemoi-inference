@@ -334,6 +334,7 @@ class Runner(Context):
             LOG.info("Loading checkpoint: %s/s", bytes_to_human(size / t.elapsed))
 
             model.runner = self
+            #model.predict_step = torch.compile(model.predict_step)
             return model
 
     def predict_step(
