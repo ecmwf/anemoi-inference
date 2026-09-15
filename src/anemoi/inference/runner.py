@@ -79,6 +79,21 @@ class Runner(Context):
     """
 
     def __init__(self, config: RunConfiguration, *, classes: RunnerClasses | None = None) -> None:
+        self.deterministic = os.environ.get("ANEMOI_INFERENCE_DETERMINISTIC", "false").lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        if self.deterministic:
+            os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":16:8"
+            torch.backends.cudnn.benchmark = False
+            torch.backends.cudnn.deterministic = True
+            torch.use_deterministic_algorithms(True)
+            seed = 42
+            torch.manual_seed(seed)
+            np.random.seed(seed)
+
         self._device = config.device
         LOG.info(f"Using {self.__class__.__name__} runner, device={self.device}")
 
