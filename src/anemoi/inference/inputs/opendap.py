@@ -8,7 +8,10 @@
 # nor does it submit to any jurisdiction.
 
 import logging
-from typing import TYPE_CHECKING
+from datetime import datetime
+
+import numpy as np
+from anemoi.transform import FieldList
 
 from ..context import Context
 from ..decorators import main_argument
