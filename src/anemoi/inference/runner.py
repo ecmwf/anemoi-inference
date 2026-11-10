@@ -93,6 +93,18 @@ class Runner(Context):
             seed = 42
             torch.manual_seed(seed)
             np.random.seed(seed)
+            # use_deterministic_algorithms(True) also fills each new uninitialised tensor
+            # (CPU and GPU) with NaN. This fill adds approximately 30% to the end-to-end
+            # runtime and does not change the output. Thus, the default is no fill.
+            # Set ANEMOI_INFERENCE_DETERMINISTIC_FILL=true to fill the memory (for debugging).
+            fill = os.environ.get("ANEMOI_INFERENCE_DETERMINISTIC_FILL", "false").lower() in {"1", "true", "yes", "on"}
+            torch.utils.deterministic.fill_uninitialized_memory = fill
+            LOG.info("Deterministic mode is on (ANEMOI_INFERENCE_DETERMINISTIC), fill_uninitialized_memory=%s", fill)
+
+        # Set ANEMOI_INFERENCE_GPU_TIMING=true to record the GPU time of each predict step
+        # with CUDA events. The events do not synchronise the device.
+        self.gpu_timing = os.environ.get("ANEMOI_INFERENCE_GPU_TIMING", "false").lower() in {"1", "true", "yes", "on"}
+        self._gpu_timing_events = []
 
         self._device = config.device
         LOG.info(f"Using {self.__class__.__name__} runner, device={self.device}")
@@ -349,8 +361,31 @@ class Runner(Context):
             LOG.info("Loading checkpoint: %s/s", bytes_to_human(size / t.elapsed))
 
             model.runner = self
+
+            # Set ANEMOI_INFERENCE_GRAPHTRANSFORMER_ATTENTION_BACKEND=triton to use the
+            # deterministic Triton kernel in place of the PyG graph transformer attention.
+            if os.environ.get("ANEMOI_INFERENCE_GRAPHTRANSFORMER_ATTENTION_BACKEND", "").lower() == "triton":
+                from anemoi.inference.triton_gt import patch_graph_transformer_convs
+
+                patch_graph_transformer_convs(model)
+
             #model.predict_step = torch.compile(model.predict_step)
             return model
+
+    def _log_gpu_timing(self) -> None:
+        """Log the total GPU time of the predict steps that the CUDA events recorded."""
+        if not self._gpu_timing_events:
+            return
+        torch.cuda.synchronize()
+        times_ms = [start.elapsed_time(end) for start, end in self._gpu_timing_events]
+        total_s = sum(times_ms) / 1000.0
+        LOG.info(
+            "GPU_TIMING predict_steps=%d total_s=%.3f mean_ms=%.1f first_ms=%.1f",
+            len(times_ms),
+            total_s,
+            sum(times_ms) / len(times_ms),
+            times_ms[0],
+        )
 
     def predict_step(
         self, model: "torch.nn.Module", input_tensors_torch: dict[str, "torch.Tensor"], **kwargs: Any
@@ -507,8 +542,17 @@ class Runner(Context):
                 amp_ctx = torch.autocast(device_type=self.device.type, dtype=self.autocast)
 
                 # Predict next state of atmosphere
+                if self.gpu_timing:
+                    ev_start = torch.cuda.Event(enable_timing=True)
+                    ev_end = torch.cuda.Event(enable_timing=True)
+                    ev_start.record()
                 with torch.inference_mode(), amp_ctx, ProfilingLabel("Predict step", self.use_profiler), Timer(title):
                     y_pred = self.predict_step(self.model, input_tensors_torch, fcstep=s, step=step, date=dates[-1])
+                if self.gpu_timing:
+                    ev_end.record()
+                    self._gpu_timing_events.append((ev_start, ev_end))
+                    if is_last_step:
+                        self._log_gpu_timing()
 
                 # y_pred (batch, [time], ensemble, values, variables) -> outputs (time, values, variables)
                 outputs: dict[str, torch.Tensor] = {}
