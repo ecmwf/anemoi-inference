@@ -198,7 +198,7 @@ class RawOutput(Output):
             variables=[name for name in self.typed_variables if not self.skip_variable(name)],
             template=self.template,
             strftime=self.strftime,
-            grid=self.metadata.grid,
+            grid=self.metadata.data.grid(),
             provenance=gather_provenance_info(),
             reference_date=self.reference_date,
             output_frequency=self._output_frequency,

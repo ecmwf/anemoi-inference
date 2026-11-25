@@ -58,7 +58,7 @@ def test_raw_output_write_manifest(with_grid, basic_context, basic_metadata, bas
     checkpoint.write_bytes(b"checkpoint")
     basic_context.checkpoint.path = str(checkpoint)
 
-    basic_metadata.grid = "o96"
+    basic_metadata.data.grid.return_value = "o96"
 
     state = dict(basic_state)
     if not with_grid:

@@ -55,9 +55,9 @@ def metadata():
     """A mock metadata for testing the raw input/output."""
     meta = MagicMock()
     meta.dataset_name = "test"
-    meta.typed_variables = {name: MagicMock() for name in ALL_VARIABLES}
+    meta.data.typed_variables.return_value = {name: MagicMock() for name in ALL_VARIABLES}
     meta.multi_dataset = False
-    meta.grid = "o48"
+    meta.data.grid.return_value = "o48"
     return meta
 
 

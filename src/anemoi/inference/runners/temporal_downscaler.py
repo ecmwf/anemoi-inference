@@ -293,7 +293,7 @@ class TemporalDownscalerMultiOutRunner(Runner):
                 input_first_step = input_tensors_torch[dataset][
                     0, boundary_times[0]
                 ]  # # Select the initial boundary state (t) - First time step
-                handler_data = handler.metadata.dataset_view.data
+                handler_data = handler.metadata.data
                 input_variable_indices = handler_data.variable_indices()
                 output_variables = set(handler_data.output_index_to_variable().values())
                 for i in range(input_first_step.shape[-1]):
@@ -336,14 +336,14 @@ class TemporalDownscalerMultiOutRunner(Runner):
                             date,
                             s,
                             input_tensors_torch[dataset].cpu().numpy(),
-                            handler.metadata.dataset_view.data.variable_indices(),
+                            handler.metadata.data.variable_indices(),
                             self.checkpoint.timestep,
                         )
 
                     # squeeze batch and ensemble dims of tensor with shape: (batch, steps, ensemble, values, variables)
                     output = torch.squeeze(y_pred[dataset], dim=(0, 2))  # shape: (steps, values, variables)
 
-                    output_index_to_variable = handler.metadata.dataset_view.data.output_index_to_variable()
+                    output_index_to_variable = handler.metadata.data.output_index_to_variable()
 
                     if handler.trace:
                         handler.trace.write_output_tensor(
