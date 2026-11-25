@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 from earthkit.data.utils.dates import to_datetime
 
-from anemoi.inference.metadata import Metadata
+from anemoi.inference.metadata import InferenceMetadata
 from anemoi.inference.types import FloatArray, ProcessorConfig, State
 
 from ..grib.encoding import grib_keys
@@ -162,7 +162,7 @@ class BaseGribOutput(Output):
     def __init__(
         self,
         context: dict,
-        metadata: Metadata,
+        metadata: InferenceMetadata,
         *,
         post_processors: list[ProcessorConfig] | None = None,
         encoding: dict[str, Any] | None = None,
@@ -181,7 +181,7 @@ class BaseGribOutput(Output):
         ----------
         context : dict
             The context dictionary.
-        metadata : Metadata
+        metadata : InferenceMetadata
             Metadata corresponding to the dataset this output is handling.
         post_processors : Optional[List[ProcessorConfig]] = None
             Post-processors to apply to the input

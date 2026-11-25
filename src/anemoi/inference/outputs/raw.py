@@ -31,7 +31,7 @@ from anemoi.utils.provenance import gather_provenance_info, path_md5
 from earthkit.data.utils.dates import to_datetime
 
 from anemoi.inference.context import Context
-from anemoi.inference.metadata import Metadata
+from anemoi.inference.metadata import InferenceMetadata
 from anemoi.inference.provenance import PARTIAL_SUFFIX, OutputManifest
 from anemoi.inference.types import State
 from anemoi.inference.utils.templating import render_template
@@ -65,7 +65,7 @@ class RawOutput(Output):
     def __init__(
         self,
         context: Context,
-        metadata: Metadata,
+        metadata: InferenceMetadata,
         *,
         dir: Path,
         template: str = "{date}.npz",
@@ -79,7 +79,7 @@ class RawOutput(Output):
         ----------
         context : dict
             The context.
-        metadata : Metadata
+        metadata : InferenceMetadata
             Metadata corresponding to the dataset this output is handling.
         dir : Path
             The directory to save the raw output.
