@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Please add your functional changes to the appropriate section in the PR.
 Keep it human-readable, your future self will thank you!
 
+## [0.14.4](https://github.com/ecmwf/anemoi-inference/compare/0.14.3...0.14.4) (2026-11-30)
+
+
+### Features
+
+* **inputs:** Add raw input for stacking model outputs ([#588](https://github.com/ecmwf/anemoi-inference/issues/588)) ([d5387bb](https://github.com/ecmwf/anemoi-inference/commit/d5387bb208926fd3b6ae81c738fe4f13cfdbc872))
+* **inputs:** Stream raw files between runs with an opt-in wait ([#670](https://github.com/ecmwf/anemoi-inference/issues/670)) ([2744d85](https://github.com/ecmwf/anemoi-inference/commit/2744d85660188d18af208dc016f98bd0cb60c48d))
+
 ## [0.14.3](https://github.com/ecmwf/anemoi-inference/compare/0.14.2...0.14.3) (2026-11-26)
 
 
