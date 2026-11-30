@@ -12,6 +12,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from anemoi.transform import FieldList
 from anemoi.utils.dates import as_timedelta
 from earthkit.data.utils.dates import to_datetime
 
@@ -160,8 +161,6 @@ def retrieve(
     Any
         The retrieved data.
     """
-    import earthkit.data as ekd
-    from earthkit.data import concat
 
     def _(r: DataRequest) -> str:
         mars = r.copy()
@@ -175,7 +174,7 @@ def retrieve(
 
     pproc = postproc(grid, area)
 
-    result = ekd.from_source("empty").to_fieldlist()
+    result = FieldList()
     for r in requests:
         if r.get("class") in ("rd", "ea"):
             r["class"] = "od"
@@ -193,7 +192,14 @@ def retrieve(
 
         LOG.debug("%s", _(r))
 
-        result = concat(result, ekd.from_source("mars", r, log="default" if log else None).to_fieldlist())
+        result = FieldList.concat(
+            result,
+            FieldList.from_source(
+                "mars",
+                r,
+                log="default" if log else None,
+            ),
+        )
 
     return result
 

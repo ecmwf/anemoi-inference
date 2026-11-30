@@ -8,7 +8,8 @@
 # nor does it submit to any jurisdiction.
 
 import logging
-from typing import TYPE_CHECKING
+
+from anemoi.transform import FieldList
 
 from ..context import Context
 from ..decorators import main_argument
@@ -19,9 +20,6 @@ from . import input_registry
 from .ekd import EkdInput
 
 LOG = logging.getLogger(__name__)
-
-if TYPE_CHECKING:
-    import earthkit.data as ekd
 
 
 @input_registry.register("opendap")
@@ -65,11 +63,9 @@ class OpenDAPInput(EkdInput):
             return self.url
         return [u.format(date=date) for u in self.url]
 
-    def _retrieve_from_opendap(self, resolved_url: list[str]) -> "ekd.FieldList":
+    def _retrieve_from_opendap(self, resolved_url: list[str]) -> FieldList:
         """Retrieve the data from the OpenDAP server, filtering to the first valid_datetime if multiple present."""
-        import earthkit.data as ekd
-
-        retrieved_data = [ekd.from_source("opendap", url).to_fieldlist() for url in resolved_url]
+        retrieved_data = [FieldList.from_source("opendap", url) for url in resolved_url]
         fields = [f for fl in retrieved_data for f in fl]
 
         valid_datetimes = sorted({f.get("time.valid_datetime") for f in fields})
@@ -80,7 +76,7 @@ class OpenDAPInput(EkdInput):
             )
             fields = [f for f in fields if f.get("time.valid_datetime") == valid_datetimes[0]]
 
-        return ekd.create_fieldlist(fields)  # type: ignore[reportReturnType]
+        return FieldList.from_fields(fields)
 
     def create_input_state(self, *, dates: list[Date], ref_date_index: int = -1, **kwargs) -> State:
         """Create the input state for the given date.
@@ -99,7 +95,6 @@ class OpenDAPInput(EkdInput):
         State
             The created input state.
         """
-        import earthkit.data as ekd
 
         fieldlists = []
 
@@ -108,7 +103,7 @@ class OpenDAPInput(EkdInput):
             LOG.info(f"Retrieving data for input_state from OpenDAP server: {resolved_url}")
             fieldlists.append(self._retrieve_from_opendap(resolved_url))
 
-        fieldlist = ekd.create_fieldlist([f for fl in fieldlists for f in fl])
+        fieldlist = FieldList.from_fields([f for fl in fieldlists for f in fl])
         return self._create_input_state(fieldlist, dates=dates, ref_date_index=ref_date_index, **kwargs)
 
     def load_forcings_state(self, *, dates: list[Date], current_state: State) -> State:
@@ -126,8 +121,6 @@ class OpenDAPInput(EkdInput):
         State
             The loaded forcings state.
         """
-        import earthkit.data as ekd
-
         fieldlists = []
 
         for d in dates:
@@ -135,5 +128,5 @@ class OpenDAPInput(EkdInput):
             LOG.info(f"Retrieving data for forcings from OpenDAP server: {resolved_url}")
             fieldlists.append(self._retrieve_from_opendap(resolved_url))
 
-        fieldlist = ekd.create_fieldlist([f for fl in fieldlists for f in fl])
+        fieldlist = FieldList.from_fields([f for fl in fieldlists for f in fl])
         return self._load_forcings_state(fieldlist, dates=dates, current_state=current_state)

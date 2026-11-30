@@ -18,10 +18,10 @@ from typing import TYPE_CHECKING
 from typing import Any
 from typing import Hashable
 
-import earthkit.data as ekd
+from anemoi.transform import Field
+from anemoi.transform.grib import grib_handle
 from earthkit.data.utils.dates import to_timedelta
 
-from anemoi.inference.grib import grib_handle
 from anemoi.inference.types import FloatArray
 from anemoi.inference.utils.templating import render_template
 
@@ -118,7 +118,7 @@ STEP_TYPE = {
 def encode_time_processing(
     *,
     result: dict[str, Any],
-    template: ekd.Field,
+    template: Field,
     variable: "Variable",
     date: datetime,
     step: timedelta,
@@ -133,7 +133,7 @@ def encode_time_processing(
     ----------
     result : dict[str, Any]
         The result dictionary to update.
-    template : ekd.Field
+    template : Field
         The template field.
     variable : Variable
         The variable containing time processing information.
@@ -208,7 +208,7 @@ LEVTYPES = {
 def grib_keys(
     *,
     values: FloatArray,
-    template: ekd.Field,
+    template: Field,
     variable: "Variable",
     ensemble: bool,
     param: int | float | str | None,
@@ -226,7 +226,7 @@ def grib_keys(
     ----------
     values : FloatArray
         The values to encode.
-    template : ekd.Field
+    template : Field
         The template to use.
     variable : Variable
         The variable containing GRIB keys.
@@ -403,8 +403,8 @@ def check_encoding(handle: Any, keys: dict[str, Any], first: bool = True) -> Non
 
     if mismatches:
         if first:
-            # Some keys are only recomputed by eccodes once the message has been
-            # cloned, so retry once against a clone before reporting a mismatch.
+            # Some keys are only recomputed by eccodes on a fresh handle;
+            # retry the comparison on a clone before declaring a mismatch.
             return check_encoding(handle.clone(), keys, first=False)
 
         raise ValueError(f"GRIB field could not be encoded. Mismatches={mismatches}")
@@ -413,7 +413,7 @@ def check_encoding(handle: Any, keys: dict[str, Any], first: bool = True) -> Non
 def encode_message(
     *,
     values: Any | None,
-    template: Any,
+    template: Field,
     metadata: dict[str, Any],
     check_nans: bool = False,
     missing_value: int | float = -9999,
@@ -424,8 +424,9 @@ def encode_message(
     ----------
     values : Optional[Any]
         The values to encode.
-    template : Any
-        The template to use.
+    template : Field
+        The template field; must be backed by a GRIB message (its handle
+        is cloned and the metadata keys are set on the clone).
     metadata : Dict[str, Any]
         The metadata for the GRIB message.
     check_nans : bool, optional
@@ -542,7 +543,7 @@ class GribWriter:
         self,
         *,
         values: Any | None,
-        template: Any,
+        template: Field,
         metadata: dict[str, Any],
         check_nans: bool = False,
         missing_value: int | float = -9999,
@@ -553,8 +554,8 @@ class GribWriter:
         ----------
         values : Optional[Any]
             The values to encode.
-        template : Any
-            The template to use.
+        template : Field
+            The template field; must be backed by a GRIB message.
         metadata : Dict[str, Any]
             The metadata for the GRIB message.
         check_nans : bool, optional
