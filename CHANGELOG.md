@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Please add your functional changes to the appropriate section in the PR.
 Keep it human-readable, your future self will thank you!
 
+## [0.15.0](https://github.com/ecmwf/anemoi-inference/compare/0.14.4...0.15.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* update to earthkit 1.0 API ([#637](https://github.com/ecmwf/anemoi-inference/issues/637))
+
+### Features
+
+* Update to earthkit 1.0 API ([#637](https://github.com/ecmwf/anemoi-inference/issues/637)) ([b79d55a](https://github.com/ecmwf/anemoi-inference/commit/b79d55aff7c58d5c2e0f4e01e64e470538c2a23a))
+
 ## [0.14.4](https://github.com/ecmwf/anemoi-inference/compare/0.14.3...0.14.4) (2026-11-30)
 
 
