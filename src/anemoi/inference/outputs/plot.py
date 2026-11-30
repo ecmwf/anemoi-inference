@@ -158,7 +158,7 @@ class PlotOutput(Output):
             param = variable.param
 
             plotting_fields.append(
-                ekd.Field.from_components(
+                Field.from_components(
                     values=values,
                     parameter={"variable": param, "units": units(param)},
                     time={"valid_datetime": date, "base_datetime": basetime},

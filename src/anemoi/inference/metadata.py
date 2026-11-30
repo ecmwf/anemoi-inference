@@ -31,6 +31,7 @@ from anemoi.utils.logs import OnceLogger
 from anemoi.utils.provenance import gather_provenance_info
 from earthkit.data.utils.availability import Availability
 from earthkit.data.utils.dates import to_datetime
+from packaging.version import Version
 
 from anemoi.inference._version import __version__
 from anemoi.inference.types import DataRequest
@@ -641,6 +642,17 @@ class Metadata(LegacyMixin):
                 )
                 return lambda field, metadata: naming.name(field)
 
+        param_levelist_to_name: dict[tuple[Any, Any], str] = {}
+        ambiguous_keys: set[tuple[Any, Any]] = set()
+        for name, variable in self.typed_variables.items():
+            key = (variable.param, variable.level)
+            if key in param_levelist_to_name and param_levelist_to_name[key] != name:
+                ambiguous_keys.add(key)
+            else:
+                param_levelist_to_name[key] = name
+        for key in ambiguous_keys:
+            param_levelist_to_name.pop(key, None)
+
         def namer(field: Field, metadata: dict[str, Any]) -> str:
             # Legacy checkpoints do not record the naming scheme; assume the
             # historical default ({param}_{levelist}).
@@ -905,7 +917,6 @@ class Metadata(LegacyMixin):
 
         result = []
         for reqs in requests.values():
-
             compressed = Availability(reqs)
             for r in compressed.iterate():
                 if not r:

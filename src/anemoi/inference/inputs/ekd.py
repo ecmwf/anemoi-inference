@@ -10,7 +10,6 @@
 import glob
 import logging
 import os
-import warnings
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import datetime
@@ -20,8 +19,9 @@ from typing import Any
 import numpy as np
 from anemoi.transform import Field
 from anemoi.transform import FieldList
-from anemoi.transform.fields import metadata_key
 from anemoi.transform.variables import Variable
+from anemoi.utils.humanize import dict_to_human
+from anemoi.utils.timer import Timer
 from earthkit.data.utils.dates import to_datetime
 from numpy.typing import DTypeLike
 
@@ -39,89 +39,9 @@ from ..input import Input
 
 LOG = logging.getLogger(__name__)
 
-
-# The legacy keys exposed to namer callables (rule matching in RulesNamer,
-# user-supplied namers), with their component paths derived from the single
-# mapping in anemoi.transform.fields. The namer interface is a sanctioned
-# legacy surface, so the deprecation warning is silenced while deriving.
-with warnings.catch_warnings():
-    warnings.simplefilter("ignore", DeprecationWarning)
-    _NAMER_KEYS = {
-        key: metadata_key(key)
-        for key in ("param", "levelist", "levtype", "valid_datetime", "base_datetime", "step", "number")
-    }
-
-
-def _get_metadata_dict(field: Any) -> dict[str, Any]:
-    """Build a metadata dictionary from a field for use with namer functions.
-
-    Reads the raw GRIB keys first — namer rules are written against the
-    GRIB vocabulary (e.g. ``levtype: sfc``), which the component vocabulary
-    does not preserve — then falls back to the component paths derived from
-    :func:`anemoi.transform.fields.metadata_key` for fields not backed by
-    GRIB.
-
-    Parameters
-    ----------
-    field : Any
-        The field to extract metadata from.
-
-    Returns
-    -------
-    dict
-        A dictionary of legacy metadata key-value pairs.
-    """
-    result = {}
-
-    for key in ("param", "levelist", "levtype", "shortName", "dataDate", "dataTime"):
-        try:
-            result[key] = field.metadata(key)
-        except (KeyError, TypeError, AttributeError):
-            pass
-
-    for key, path in _NAMER_KEYS.items():
-        if key not in result:
-            value = field.get(path, default=None)
-            if value is not None:
-                result[key] = value
-
-    return result
-
-
-def _name_fields(data: Any, namer: callable) -> Any:
-    """Apply a namer function to all fields and set labels.name.
-
-    Fields that already carry an explicit ``labels.name`` (for example,
-    fields synthesised by a transform filter via
-    :meth:`anemoi.transform.Field.with_name`) are left untouched: the namer
-    derives legacy (GRIB-vocabulary) keys such as ``levtype``, which fall
-    back to the component vocabulary for a field whose raw metadata is no
-    longer accessible after a filter overrides one of its components, and
-    that fallback is not guaranteed to match the vocabulary the namer
-    expects (e.g. ``mean_sea`` instead of ``sfc``), so re-deriving the name
-    can silently produce the wrong one.
-
-    Parameters
-    ----------
-    data : Any
-        The fieldlist to name.
-    namer : callable
-        The namer function: (field, metadata_dict) -> str.
-
-    Returns
-    -------
-    Any
-        A new fieldlist with labels.name set on each field.
-    """
-    named = []
-    for f in data:
-        if f.get("labels.name", default=None) is not None:
-            named.append(f)
-            continue
-        md = _get_metadata_dict(f)
-        name = namer(f, md)
-        named.append(f.set(**{"labels.name": name}))
-    return FieldList.from_fields(named)
+# ecCodes `gridType` for GRIB fields whose grid cannot be described in MARS terms.
+# earthkit-data uses the same value internally (see `GribGeographyBuilder`).
+UNSTRUCTURED_GRID_TYPE = "unstructured_grid"
 
 
 def find_variable(data: FieldList, name: str, namer: callable, **kwargs: Any) -> FieldList:
@@ -275,30 +195,50 @@ class EkdInput(Input):
         self._namer = namer if namer is not None else self.metadata.default_namer()
         assert callable(self._namer), type(self._namer)
 
-    def _filter_and_sort(
-        self,
-        data: FieldList,
-        *,
-        dates: list[Date],
-        title: str,
-        select_reference_date: bool = False,
-        **kwargs,
+    def _filter_by_time(
+        self, data: FieldList, *, dates: list[datetime], select_reference_date: bool = False
     ) -> FieldList:
-        """Filter and sort the earthkit FieldList.
+        """Filter by dates,
+        Selects upon the valid_datetime field in the data by dates, optionally including the reference date.
 
         Parameters
         ----------
         data : FieldList
-            The data to filter and sort.
-        dates : List[Date]
-            The list of dates to select.
-        title : str
-            The title for logging.
-        select_reference_date: bool, optional
-            Also include the reference date when selecting data from the FieldList.
-            If False (default), only the valid date is considered.
-        **kwargs : Any
-            Additional arguments for selecting the variable.
+            The data to filter by time.
+        dates : list[datetime]
+            The list of valid dates to filter by.
+        select_reference_date : bool, optional
+            Whether to also include the reference date when filtering, by default False
+
+        Returns
+        -------
+        FieldList
+            The filtered data.
+        """
+        valid_datetime = [date.isoformat() for date in dates]
+        datetime_selection: dict = {"time.valid_datetime": valid_datetime}
+
+        if select_reference_date:
+            assert self.reference_date is not None, "Reference date must be set when selecting reference date."
+            datetime_selection.update(
+                {
+                    "metadata.dataDate": int(self.reference_date.strftime("%Y%m%d")),
+                    "metadata.dataTime": int(self.reference_date.strftime("%H%M")),
+                }
+            )
+        with Timer("") as timer:
+            subset_data = data.sel(**datetime_selection)
+            timer.title = f"Selecting {len(subset_data)}/{len(data)} fields by {dict_to_human(datetime_selection)}"
+        return subset_data
+
+    def _filter_and_sort_by_variable(self, data: FieldList) -> FieldList:
+        """Filter and sort by variables.
+        Applies the namer configured to convert ids.
+
+        Parameters
+        ----------
+        data : FieldList
+            Data to filter and sort
 
         Returns
         -------
@@ -424,8 +364,8 @@ class EkdInput(Input):
         if len(state["fields"]) == 0:
             raise ValueError("No input fields provided")
 
-        dates = sorted([to_datetime(d) for d in dates])
-        date_to_index = {d.isoformat(): i for i, d in enumerate(dates)}
+        fields = self._filter_and_sort_by_variable(state["fields"])
+        check_data("Create input state", fields, self.variables, dates, self.metadata)
 
         date_to_index = {d.isoformat(): i for i, d in enumerate(dates)}
 

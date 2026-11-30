@@ -34,9 +34,9 @@ classifiers = [
 ]
 dynamic = [ "version" ]
 dependencies = [
-  # TODO: replace with anemoi-transform release
+  # TODO: pin anemoi-transform prior to releasing the first version with earthkit 1.0 support
   "anemoi-transform",
-  "anemoi-utils[provenance,text]>=0.4.32",
+  "anemoi-utils[provenance,text]>=0.5.14",
   "aniso8601",
   "anytree",
   "deprecation",
@@ -73,7 +73,10 @@ optional-dependencies.docs = [
 optional-dependencies.fdb = [ "earthkit-data[fdb]", "fdb5lib" ]
 optional-dependencies.huggingface = [ "huggingface-hub" ]
 optional-dependencies.netcdf = [ "earthkit-data>=1" ]
-optional-dependencies.plot = [ "earthkit-plots>=1" ]
+optional-dependencies.plot = [
+  "earthkit-plots>=1",
+  "eckitlib<2.3.0.28", # TODO: remove when eckitlib no longer bundles libproj/libsqlite3 (segfaults fiona's GDAL)
+]
 optional-dependencies.tests = [
   "anemoi-datasets[all]",
   "anemoi-inference[all]",
@@ -117,8 +120,15 @@ strict = false
 [tool.pytest]
 ini_options.testpaths = "tests"
 ini_options.addopts = "-n logical --maxprocesses=16"
+ini_options.pythonpath = [ "tests" ]
 ini_options.markers = [
   "skip_on_hpc: mark a test that should not be run on HPC",
 ]
-ini_options.testpaths = "tests"
-ini_options.pythonpath = [ "tests" ]
+
+[tool.docsig]
+check-class = true
+check-dunders = true
+check-overridden = true
+check-protected = true
+ignore-no-params = true
+disable = [ "SIG101", "SIG102", "SIG305", "SIG306", "SIG502", "SIG505" ]

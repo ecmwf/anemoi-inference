@@ -13,6 +13,7 @@ import datetime
 import earthkit.data as ekd
 import numpy as np
 import pytest
+from anemoi.transform import FieldList
 
 from anemoi.inference.fields import FieldMetadata
 from anemoi.inference.fields import _levtype_to_level_type
@@ -60,11 +61,12 @@ def _grib_field(sample, **keys):
         ("ml", "hybrid"),
         ("pt", "potential_temperature"),
         ("pv", "potential_vorticity"),
+        ("sol", "soil_layer"),
     ],
 )
 def test_levtype_to_level_type(levtype, level_type):
-    """MARS abbreviations map to earthkit-data level type names, read from earthkit-data's registry."""
-    assert _levtype_to_level_type()[levtype] == level_type
+    """MARS abbreviations map to earthkit-data level type names (the mapping in anemoi.transform.metadata)."""
+    assert _levtype_to_level_type(levtype) == level_type
 
 
 # --------------------------------------------------------------------------- #
@@ -138,7 +140,7 @@ def test_field_from_grib_keys_unknown_levtype():
 
     assert field.get("vertical.level_type") == "unknown"
     assert field.get("labels.levtype") == "o2d"
-    assert "o2d" not in _levtype_to_level_type()
+    assert _levtype_to_level_type("o2d") is None
 
 
 def test_field_from_grib_keys_without_optional_components():
@@ -281,11 +283,19 @@ def test_field_metadata_grib(sample, keys, levelist, levtype):
 # name_fields
 # --------------------------------------------------------------------------- #
 def test_name_fields():
-    """The namer sees each field with a ``FieldMetadata`` and its result is set as ``labels.name``."""
-    fields = ekd.create_fieldlist(
+    """The namer sees each unnamed field with a ``FieldMetadata`` and its result is set as ``labels.name``.
+
+    A field that already carries a name (e.g. given by a transform filter) keeps it.
+    """
+
+    def unnamed(field):
+        return field.set(**{"labels.name": None})
+
+    fields = FieldList.from_fields(
         [
-            _field({"param": "t", "levelist": 850, "levtype": "pl"}, name="old", labels={"keep": "yes"}),
-            _field({"param": "2t", "levtype": "sfc"}, name="old"),
+            unnamed(_field({"param": "t", "levelist": 850, "levtype": "pl"}, labels={"keep": "yes"})),
+            unnamed(_field({"param": "2t", "levtype": "sfc"})),
+            _field({"param": "msl", "levtype": "sfc"}, name="explicit"),
         ]
     )
     seen = []
@@ -297,12 +307,12 @@ def test_name_fields():
     named = name_fields(fields, namer)
 
     assert seen == [FieldMetadata, FieldMetadata]
-    assert [f.get("labels.name") for f in named] == ["t_850", "2t"]
+    assert [f.get("labels.name") for f in named] == ["t_850", "2t", "explicit"]
     assert len(named.sel(**{"labels.name": "t_850"})) == 1
     # Other labels and components are kept, and the input is not modified.
     assert named[0].get("labels.keep") == "yes"
     assert named[0].get("parameter.variable") == "t"
-    assert [f.get("labels.name") for f in fields] == ["old", "old"]
+    assert [f.get("labels.name") for f in fields] == [None, None, "explicit"]
 
 
 def test_name_fields_empty():
@@ -311,4 +321,4 @@ def test_name_fields_empty():
     def namer(field, md):
         raise AssertionError("namer called")
 
-    assert len(name_fields(ekd.create_fieldlist([]), namer)) == 0
+    assert len(name_fields(FieldList.from_fields([]), namer)) == 0

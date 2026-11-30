@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from anemoi.transform import FieldList
+from anemoi.utils.dates import as_timedelta
 from earthkit.data.utils.dates import to_datetime
 
 from anemoi.inference.context import Context
@@ -271,13 +272,6 @@ class MarsInput(GribInput):
         State
             The created input state.
         """
-        if date is None:
-            date = to_datetime(-1)
-            LOG.warning("MarsInput: `date` parameter not provided, using yesterday's date: %s", date)
-
-        retrieve_date = date
-        if kwargs.get("select_reference_date"):
-            retrieve_date = self.reference_date
 
         return self._create_input_state(
             self.retrieve(

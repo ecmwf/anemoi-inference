@@ -21,10 +21,10 @@ import datetime
 import logging
 from collections.abc import Iterator
 from collections.abc import Mapping
-from functools import lru_cache
 from typing import Any
 
-import earthkit.data as ekd
+from anemoi.transform import Field
+from anemoi.transform import FieldList
 
 from anemoi.inference.types import FloatArray
 
@@ -34,28 +34,29 @@ LOG = logging.getLogger(__name__)
 LABEL_TYPES = (str, int, float, bool, datetime.datetime, datetime.timedelta)
 
 
-@lru_cache(maxsize=1)
-def _levtype_to_level_type() -> dict[str, str]:
-    """Map MARS level type abbreviations to earthkit-data level type names.
+def _levtype_to_level_type(levtype: str) -> str | None:
+    """Map a MARS level type abbreviation to its earthkit-data level type name, or None if it has none.
 
     earthkit-data identifies level types by *name* ("surface", "pressure", ...)
     and silently registers any unknown string as a brand new level type. MARS
     abbreviations ("sfc", "pl", ...) must therefore be translated before being
-    handed to ``Field.from_components``.
+    handed to ``Field.from_components``. The mapping is the single one in
+    :mod:`anemoi.transform.metadata`.
+
+    Parameters
+    ----------
+    levtype : str
+        The MARS level type abbreviation.
 
     Returns
     -------
-    dict[str, str]
-        Mapping of MARS abbreviation to earthkit-data level type name.
+    str or None
+        The earthkit-data level type name, or None when there is none.
     """
-    # earthkit-data does not re-export its level type registry anywhere public, so
-    # this reads it from its defining module. Deriving the mapping rather than
-    # hardcoding it means it cannot drift out of step with earthkit-data, and if the
-    # module is ever moved the ImportError is immediate and test-covered rather than
-    # silently producing bogus level types.
-    from earthkit.data.field.component.level_type import LevelTypes
+    from anemoi.transform.metadata import mars_value_to_component
 
-    return {t.value.abbreviation: t.value.name for t in LevelTypes}
+    level_type = mars_value_to_component("levtype", levtype)
+    return None if level_type == levtype else level_type
 
 
 def field_from_grib_keys(
@@ -66,8 +67,8 @@ def field_from_grib_keys(
     valid_datetime: Any | None = None,
     geography: dict[str, Any] | None = None,
     labels: dict[str, Any] | None = None,
-) -> ekd.Field:
-    """Build an earthkit-data field from values and a variable's GRIB keys.
+) -> Field:
+    """Build a field from values and a variable's GRIB keys.
 
     The GRIB keys are exposed twice: verbatim as labels, so that a MARS-style
     lookup returns exactly the configured value, and — for the keys earthkit-data
@@ -92,7 +93,7 @@ def field_from_grib_keys(
 
     Returns
     -------
-    ekd.Field
+    Field
         The created field.
     """
     all_labels: dict[str, Any] = {k: v for k, v in grib_keys.items() if isinstance(v, LABEL_TYPES)}
@@ -104,12 +105,12 @@ def field_from_grib_keys(
         vertical["level"] = levelist
     if (levtype := grib_keys.get("levtype")) is not None:
         # Unknown abbreviations are left out rather than registered as new level types.
-        if (level_type := _levtype_to_level_type().get(levtype)) is not None:
+        if (level_type := _levtype_to_level_type(levtype)) is not None:
             vertical["level_type"] = level_type
         else:
             LOG.debug("No earthkit-data level type for levtype %r, leaving it as a label only.", levtype)
 
-    return ekd.Field.from_components(
+    return Field.from_components(
         values=values,
         parameter={"variable": grib_keys.get("param", name)},
         time={"valid_datetime": valid_datetime} if valid_datetime is not None else None,
@@ -239,7 +240,13 @@ def name_fields(data: Any, namer: callable) -> Any:
     """
     named = []
     for f in data:
+        # Fields that already carry an explicit name (e.g. synthesised by a transform
+        # filter with Field.with_name) keep it: re-deriving it from their metadata is
+        # not guaranteed to give the same name.
+        if f.get("labels.name", default=None) is not None:
+            named.append(f)
+            continue
         md = get_metadata_dict(f)
         name = namer(f, md)
         named.append(f.set(**{"labels.name": name}))
-    return ekd.create_fieldlist(named)
+    return FieldList.from_fields(named)

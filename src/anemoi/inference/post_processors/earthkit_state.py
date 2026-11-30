@@ -15,8 +15,9 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from anemoi.transform import Field
+import numpy as np
 from anemoi.transform import FieldList
+from anemoi.transform.variables import Variable
 
 from anemoi.inference.fields import LABEL_TYPES
 from anemoi.inference.fields import field_from_grib_keys
@@ -26,44 +27,7 @@ from anemoi.inference.types import State
 LOG = logging.getLogger(__name__)
 
 
-def _create_state_field(name: str, values: FloatArray, state: State) -> Field:
-    """Create an earthkit Field from a state field.
-
-    Parameters
-    ----------
-    name : str
-        The name of the field.
-    values : FloatArray
-        The values of the field.
-    state : State
-        The state information associated with the field.
-
-    Returns
-    -------
-    Field
-        The created field.
-    """
-    labels = {"name": name}
-    # Add serialisable state entries as labels
-    for k, v in state.items():
-        if isinstance(v, (str, int, float, bool)):
-            labels[k] = v
-
-    return Field.from_components(
-        values=values,
-        parameter={"variable": name},
-        labels=labels,
-    )
-
-
-# Keep StateField as a marker so unwrap_state can detect pass-through fields
-class _StateFieldMarker:
-    """Marker to identify fields created from state dictionaries."""
-
-    pass
-
-
-def wrap_state(state: State) -> FieldList:
+def wrap_state(state: State, typed_variables: dict[str, Variable]) -> FieldList:
     """Transform a state dictionary into an earthkit.data field list.
 
     Parameters
@@ -79,16 +43,36 @@ def wrap_state(state: State) -> FieldList:
         The transformed field list.
     """
     assert isinstance(state["date"], datetime.datetime)  # Only works on single dates for now
-    fields = []
-    for k, v in state["fields"].items():
-        f = _create_state_field(k, v, state)
-        # Tag the field so unwrap_state can detect it
-        f._state_field_marker = True
-        fields.append(f)
+
+    # Scalar state entries travel with every field, as they did when the state was
+    # wrapped in a flat metadata dictionary.
+    state_labels = {k: v for k, v in state.items() if isinstance(v, LABEL_TYPES)}
+
+    # The grid of the state, so grid-dependent anemoi-transform filters (e.g. night_mask) work on the fields.
+    # earthkit-data checks it against the values, so it is only given to fields holding one value per grid
+    # point (not to fields holding several input steps).
+    latitudes, longitudes = state.get("latitudes"), state.get("longitudes")
+
+    def geography(values: Any) -> dict[str, Any] | None:
+        if latitudes is None or longitudes is None or np.size(values) != np.size(latitudes):
+            return None
+        return {"latitudes": latitudes, "longitudes": longitudes}
+
+    fields = [
+        field_from_grib_keys(
+            values,
+            typed_variables[name].grib_keys,
+            name=name,
+            valid_datetime=state["date"],
+            geography=geography(values),
+            labels=state_labels,
+        )
+        for name, values in state["fields"].items()
+    ]
     return FieldList.from_fields(fields)
 
 
-def unwrap_state(fields: FieldList, state: State, namer: Callable) -> State:
+def unwrap_state(fields: FieldList, state: State, namer: Callable, flatten: bool = True) -> State:
     """Transform a earthkit.data field list into a state dictionary.
 
     Parameters

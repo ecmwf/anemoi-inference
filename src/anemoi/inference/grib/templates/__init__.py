@@ -14,7 +14,6 @@ from typing import Any
 
 import yaml
 from anemoi.transform import Field
-from anemoi.transform import FieldList
 from anemoi.utils.registry import Registry
 
 from anemoi.inference.config import Configuration

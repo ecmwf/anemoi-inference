@@ -22,7 +22,6 @@ from anemoi.transform import Field
 from anemoi.transform.grib import grib_handle
 from earthkit.data.utils.dates import to_timedelta
 
-from anemoi.inference.grib import grib_handle
 from anemoi.inference.types import FloatArray
 from anemoi.inference.utils.templating import render_template
 

@@ -164,9 +164,6 @@ class CDSInput(GribInput):
         State
             The created input state.
         """
-        if date is None:
-            date = to_datetime(-1)
-            LOG.warning("CDSInput: `date` parameter not provided, using yesterday's date: %s", date)
 
         return self._create_input_state(
             self.retrieve(
