@@ -239,6 +239,12 @@ def name_fields(data: Any, namer: callable) -> Any:
     """
     named = []
     for f in data:
+        # Fields that already carry an explicit name (e.g. synthesised by a transform
+        # filter with Field.with_name) keep it: re-deriving it from their metadata is
+        # not guaranteed to give the same name.
+        if f.get("labels.name", default=None) is not None:
+            named.append(f)
+            continue
         md = get_metadata_dict(f)
         name = namer(f, md)
         named.append(f.set(**{"labels.name": name}))

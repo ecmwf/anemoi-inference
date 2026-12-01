@@ -281,11 +281,19 @@ def test_field_metadata_grib(sample, keys, levelist, levtype):
 # name_fields
 # --------------------------------------------------------------------------- #
 def test_name_fields():
-    """The namer sees each field with a ``FieldMetadata`` and its result is set as ``labels.name``."""
+    """The namer sees each unnamed field with a ``FieldMetadata`` and its result is set as ``labels.name``.
+
+    A field that already carries a name (e.g. given by a transform filter) keeps it.
+    """
+
+    def unnamed(field):
+        return field.set(**{"labels.name": None})
+
     fields = ekd.create_fieldlist(
         [
-            _field({"param": "t", "levelist": 850, "levtype": "pl"}, name="old", labels={"keep": "yes"}),
-            _field({"param": "2t", "levtype": "sfc"}, name="old"),
+            unnamed(_field({"param": "t", "levelist": 850, "levtype": "pl"}, labels={"keep": "yes"})),
+            unnamed(_field({"param": "2t", "levtype": "sfc"})),
+            _field({"param": "msl", "levtype": "sfc"}, name="explicit"),
         ]
     )
     seen = []
@@ -297,12 +305,12 @@ def test_name_fields():
     named = name_fields(fields, namer)
 
     assert seen == [FieldMetadata, FieldMetadata]
-    assert [f.get("labels.name") for f in named] == ["t_850", "2t"]
+    assert [f.get("labels.name") for f in named] == ["t_850", "2t", "explicit"]
     assert len(named.sel(**{"labels.name": "t_850"})) == 1
     # Other labels and components are kept, and the input is not modified.
     assert named[0].get("labels.keep") == "yes"
     assert named[0].get("parameter.variable") == "t"
-    assert [f.get("labels.name") for f in fields] == ["old", "old"]
+    assert [f.get("labels.name") for f in fields] == [None, None, "explicit"]
 
 
 def test_name_fields_empty():
