@@ -17,8 +17,9 @@ from datetime import datetime
 from functools import cached_property
 from typing import Any
 
-import earthkit.data as ekd
 import numpy as np
+from anemoi.transform import Field
+from anemoi.transform import FieldList
 from anemoi.transform.variables import Variable
 from anemoi.utils.humanize import dict_to_human
 from anemoi.utils.timer import Timer
@@ -44,12 +45,12 @@ LOG = logging.getLogger(__name__)
 UNSTRUCTURED_GRID_TYPE = "unstructured_grid"
 
 
-def find_variable(data: ekd.FieldList, name: str, namer: callable, **kwargs: Any) -> ekd.FieldList:
+def find_variable(data: FieldList, name: str, namer: callable, **kwargs: Any) -> FieldList:
     """Find a variable in an earthkit FieldList.
 
     Parameters
     ----------
-    data : ekd.FieldList
+    data : FieldList
         The data to search.
     name : str
         The name of the variable to find.
@@ -60,7 +61,7 @@ def find_variable(data: ekd.FieldList, name: str, namer: callable, **kwargs: Any
 
     Returns
     -------
-    ekd.FieldList
+    FieldList
         The selected variable (FieldList subset).
     """
     data = name_fields(data, namer)
@@ -83,12 +84,12 @@ class RulesNamer:
         self.rules = rules
         self.default_namer = default_namer
 
-    def __call__(self, field: ekd.Field, original_metadata: dict[str, Any]) -> str:
+    def __call__(self, field: Field, original_metadata: dict[str, Any]) -> str:
         """Generate a name for the field.
 
         Parameters
         ----------
-        field : ekd.Field
+        field : Field
             The field for which to generate a name.
         original_metadata : Dict[str, Any]
             The original metadata of the field.
@@ -109,14 +110,14 @@ class RulesNamer:
 
         return self.default_namer(field, original_metadata)
 
-    def substitute(self, template: str, field: ekd.Field, original_metadata: dict[str, Any]) -> str:
+    def substitute(self, template: str, field: Field, original_metadata: dict[str, Any]) -> str:
         """Substitute placeholders in the template with metadata values.
 
         Parameters
         ----------
         template : str
             The template string with placeholders.
-        field : ekd.Field
+        field : Field
             The field for which to generate a name.
         original_metadata : Dict[str, Any]
             The original metadata of the field.
@@ -165,14 +166,14 @@ class EkdInput(Input):
         assert callable(self._namer), type(self._namer)
 
     def _filter_by_time(
-        self, data: ekd.FieldList, *, dates: list[datetime], select_reference_date: bool = False
-    ) -> ekd.FieldList:
+        self, data: FieldList, *, dates: list[datetime], select_reference_date: bool = False
+    ) -> FieldList:
         """Filter by dates,
         Selects upon the valid_datetime field in the data by dates, optionally including the reference date.
 
         Parameters
         ----------
-        data : ekd.FieldList
+        data : FieldList
             The data to filter by time.
         dates : list[datetime]
             The list of valid dates to filter by.
@@ -181,7 +182,7 @@ class EkdInput(Input):
 
         Returns
         -------
-        ekd.FieldList
+        FieldList
             The filtered data.
         """
         valid_datetime = [date.isoformat() for date in dates]
@@ -200,18 +201,18 @@ class EkdInput(Input):
             timer.title = f"Selecting {len(subset_data)}/{len(data)} fields by {dict_to_human(datetime_selection)}"
         return subset_data
 
-    def _filter_and_sort_by_variable(self, data: ekd.FieldList) -> ekd.FieldList:
+    def _filter_and_sort_by_variable(self, data: FieldList) -> FieldList:
         """Filter and sort by variables.
         Applies the namer configured to convert ids.
 
         Parameters
         ----------
-        data : ekd.FieldList
+        data : FieldList
             Data to filter and sort
 
         Returns
         -------
-        ekd.FieldList
+        FieldList
             The filtered and sorted data.
         """
 
@@ -226,12 +227,12 @@ class EkdInput(Input):
             )
         return subset_data
 
-    def _find_variable(self, data: ekd.FieldList, name: str, **kwargs: Any) -> ekd.FieldList:
+    def _find_variable(self, data: FieldList, name: str, **kwargs: Any) -> FieldList:
         """Find a variable in the earthkit FieldList selection.
 
         Parameters
         ----------
-        data : ekd.FieldList
+        data : FieldList
             The data to search.
         name : str
             The name of the variable to find.
@@ -240,7 +241,7 @@ class EkdInput(Input):
 
         Returns
         -------
-        ekd.FieldList
+        FieldList
             The selected variable (FieldList subset).
         """
 
@@ -248,7 +249,7 @@ class EkdInput(Input):
 
     def _create_state(
         self,
-        fields: ekd.FieldList,
+        fields: FieldList,
         *,
         dates: list[Date],
         latitudes: FloatArray | None = None,
@@ -258,7 +259,7 @@ class EkdInput(Input):
         ref_date_index: int = -1,
         **kwargs,
     ) -> State:
-        """Create a state from an ekd.FieldList.
+        """Create a state from an FieldList.
 
         Notes
         -----
@@ -269,7 +270,7 @@ class EkdInput(Input):
 
         Parameters
         ----------
-        fields : ekd.FieldList
+        fields : FieldList
             The ekd fields.
         dates : List[Date]
             The dates for which to create the input state.
@@ -343,7 +344,7 @@ class EkdInput(Input):
 
         n_points = fields[0].to_numpy(dtype=dtype, flatten=flatten).size
         for field in fields:
-            name, valid_datetime = field.get("labels.name"), field.get("time.valid_datetime")
+            name, valid_datetime = field.name, field.valid_datetime
             if name not in state_fields:
                 state_fields[name] = np.full(
                     shape=(len(dates), n_points),
@@ -398,7 +399,7 @@ class EkdInput(Input):
 
     def _create_input_state(
         self,
-        input_fields: ekd.FieldList,
+        input_fields: FieldList,
         *,
         dates: list[Date],
         variables: list[str] | None = None,
@@ -413,7 +414,7 @@ class EkdInput(Input):
 
         Parameters
         ----------
-        input_fields : ekd.FieldList
+        input_fields : FieldList
             The input fields.
         dates : list[Date]
             The dates for which to create the input state.
@@ -448,12 +449,12 @@ class EkdInput(Input):
             **kwargs,
         )
 
-    def _load_forcings_state(self, fields: ekd.FieldList, *, dates: list[Date], current_state: State) -> State:
+    def _load_forcings_state(self, fields: FieldList, *, dates: list[Date], current_state: State) -> State:
         """Load the forcings state.
 
         Parameters
         ----------
-        fields : ekd.FieldList
+        fields : FieldList
             The fields to load.
         dates : List[Any]
             The list of dates to load.
@@ -474,7 +475,7 @@ class EkdInput(Input):
             flatten=True,
         )
 
-    def set_private_attributes(self, state: State, fields: ekd.FieldList) -> None:  # type: ignore
+    def set_private_attributes(self, state: State, fields: FieldList) -> None:  # type: ignore
         """Set private attributes to the state.
 
         Provides geography information if available retrieved from the fields.
@@ -600,7 +601,7 @@ class FieldlistInput(EkdInput):
         return self._fieldlist.order_by(**{"time.valid_datetime": "ascending"})[-1].time.valid_datetime()
 
     @cached_property
-    def _fieldlist(self) -> ekd.FieldList:
+    def _fieldlist(self) -> FieldList:
         """Get the input fieldlist from the file or collection."""
         path = self.path
 
@@ -610,8 +611,8 @@ class FieldlistInput(EkdInput):
             files = [p for p in matches if os.path.isfile(p)]
             if not files:
                 LOG.warning("No files matched pattern %r", path)
-                return ekd.from_source("empty").to_fieldlist()  # type: ignore[reportReturnType]
-            return ekd.from_source("file", sorted(files)).to_fieldlist()  # type: ignore[reportReturnType]
+                return FieldList()  # type: ignore[reportReturnType]
+            return FieldList.from_source("file", sorted(files))  # type: ignore[reportReturnType]
 
         # Case 2: directory path -> search for files recursively
         if os.path.isdir(path):
@@ -621,16 +622,16 @@ class FieldlistInput(EkdInput):
             files = [f for f in sorted(set(files)) if os.path.isfile(f)]
             if not files:
                 LOG.warning("Directory %r contains no files which match patterns %r", path, self.patterns)
-                return ekd.from_source("empty").to_fieldlist()  # type: ignore[reportReturnType]
-            return ekd.from_source("file", files).to_fieldlist()  # type: ignore[reportReturnType]
+                return FieldList()  # type: ignore[reportReturnType]
+            return FieldList.from_source("file", files)  # type: ignore[reportReturnType]
 
         # Case 3: single file path
         try:
             if os.path.getsize(path) == 0:
                 LOG.warning("File %r is empty", path)
-                return ekd.from_source("empty").to_fieldlist()  # type: ignore[reportReturnType]
+                return FieldList()  # type: ignore[reportReturnType]
         except FileNotFoundError:
             LOG.warning("Path %r not found", path)
-            return ekd.from_source("empty").to_fieldlist()  # type: ignore[reportReturnType]
+            return FieldList()  # type: ignore[reportReturnType]
 
-        return ekd.from_source("file", path).to_fieldlist()  # type: ignore[reportReturnType]
+        return FieldList.from_source("file", path)  # type: ignore[reportReturnType]
