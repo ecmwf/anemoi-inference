@@ -134,8 +134,9 @@ class PlotOutput(Output):
         state : State
             The state dictionary.
         """
-        import earthkit.data as ekd
         import earthkit.plots as ekp
+        from anemoi.transform import Field
+        from anemoi.transform import FieldList
 
         if self.schema:
             ekp.schema.use(self.schema)
@@ -157,14 +158,17 @@ class PlotOutput(Output):
             param = variable.param
 
             plotting_fields.append(
-                ekd.Field.from_components(
+                Field.from_components(
                     values=values,
                     parameter={"variable": param, "units": units(param)},
                     time={"valid_datetime": date, "base_datetime": basetime},
                     geography={"latitudes": latitudes, "longitudes": longitudes},
                 )
             )
-        fig = ekp.quickplot(ekd.create_fieldlist(plotting_fields), mode=self.mode, domain=self.domain, **self.kwargs)
+        # earthkit-plots only recognises raw earthkit-data fieldlists; the
+        # anemoi wrapper would fall through to its numpy extractor.
+        fields = FieldList.from_fields(plotting_fields)._underlying
+        fig = ekp.quickplot(fields, mode=self.mode, domain=self.domain, **self.kwargs)
         fname = render_template(
             self.template,
             {
