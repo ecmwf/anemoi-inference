@@ -1631,6 +1631,16 @@ class MultiDatasetMetadata(Metadata):
     def output_shape(
         self,
     ) -> tuple[int, int, int, int, int] | tuple[int, int, int, int]:
+        # richer-batch dropped the batch dimension. It came after multistep_output, so it always has the time
+        # dimension, even when the task sets the output steps without a `multistep_output` entry.
+        if self.richer_batch:
+            return (
+                self.multi_step_output,  # time
+                1,  # ensemble
+                self.number_of_grid_points,  # grid
+                len(self.output_tensor_index_to_variable),  # variables
+            )
+
         # when multistep_output was introduced, we forgot to bump the metadata schema version
         # so we detect pre-multistep_output checkpoints by the absence of this config entry
         if not hasattr(self._config_training, "multistep_output") and not hasattr(
@@ -1639,17 +1649,8 @@ class MultiDatasetMetadata(Metadata):
             return super().output_shape
 
         # multistep_output checkpoints have an extra time dimension
-        if not self.richer_batch:
-            return (
-                1,  # batch
-                self.multi_step_output,  # time
-                1,  # ensemble
-                self.number_of_grid_points,  # grid
-                len(self.output_tensor_index_to_variable),  # variables
-            )
-
-        # richer-batch dropped the batch dimension
         return (
+            1,  # batch
             self.multi_step_output,  # time
             1,  # ensemble
             self.number_of_grid_points,  # grid

@@ -96,6 +96,32 @@ all boundaries, giving a continuous timeline:
 
 This only has an effect if left boundary and right boundary are both disabled.
 
+spatial-downscaler
+------------------
+
+Runs a trained spatial downscaler. The model maps its input datasets
+(e.g. coarse fields and fine-grid forcings) onto the output datasets at
+the *same* valid times, so it is not autoregressive: every model call,
+or window, reads its inputs afresh at its own dates. Datasets without
+output variables are input only and are not written.
+
+The ``lead_time`` is covered by successive windows that start at
+``date``, ``date + window``, ... Each window produces the output offsets
+stored in the checkpoint. Valid times after ``date + lead_time`` are not
+written. There is no initial state: the first offset is itself a
+prediction, so ``write_initial_state`` is ignored.
+
+``window`` is how far to advance between two windows. With several
+snapshots per window (e.g. offsets ``[0h, 6h]``) it defaults to the span
+the model was trained on (``12h``). With a single snapshot it has to be
+given:
+
+.. code:: yaml
+
+   runner:
+     spatial_downscaler:
+       window: 6h
+
 device:
 =======
 

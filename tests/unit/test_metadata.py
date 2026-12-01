@@ -125,6 +125,14 @@ def test_multi_metadata():
         assert getattr(metadata, function)() == getattr(base_metadata, function)()
 
 
+def test_richer_batch_output_shape_has_every_output_step():
+    """A richer-batch checkpoint has no `multistep_output` in its config when its task sets the offsets."""
+    multi_metadata = mock_load_metadata("unit/checkpoints/spatial-downscaler.json", supporting_arrays=False)
+    metadata = MultiDatasetMetadata(multi_metadata, dataset_name="hres")
+
+    assert metadata.output_shape == (2, 1, 40320, 4)
+
+
 def test_open_dataset_args_kwargs_removes_unsupported_keys():
     """Test that trajectory key is removed from kwargs but frequency and drop are kept."""
     # Load a real checkpoint and patch it with the trajectory key
