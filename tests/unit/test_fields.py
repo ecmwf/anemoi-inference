@@ -61,11 +61,12 @@ def _grib_field(sample, **keys):
         ("ml", "hybrid"),
         ("pt", "potential_temperature"),
         ("pv", "potential_vorticity"),
+        ("sol", "soil_layer"),
     ],
 )
 def test_levtype_to_level_type(levtype, level_type):
-    """MARS abbreviations map to earthkit-data level type names, read from earthkit-data's registry."""
-    assert _levtype_to_level_type()[levtype] == level_type
+    """MARS abbreviations map to earthkit-data level type names (the mapping in anemoi.transform.metadata)."""
+    assert _levtype_to_level_type(levtype) == level_type
 
 
 # --------------------------------------------------------------------------- #
@@ -139,7 +140,7 @@ def test_field_from_grib_keys_unknown_levtype():
 
     assert field.get("vertical.level_type") == "unknown"
     assert field.get("labels.levtype") == "o2d"
-    assert "o2d" not in _levtype_to_level_type()
+    assert _levtype_to_level_type("o2d") is None
 
 
 def test_field_from_grib_keys_without_optional_components():

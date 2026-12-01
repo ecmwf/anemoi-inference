@@ -21,7 +21,6 @@ import datetime
 import logging
 from collections.abc import Iterator
 from collections.abc import Mapping
-from functools import lru_cache
 from typing import Any
 
 from anemoi.transform import Field
@@ -35,28 +34,29 @@ LOG = logging.getLogger(__name__)
 LABEL_TYPES = (str, int, float, bool, datetime.datetime, datetime.timedelta)
 
 
-@lru_cache(maxsize=1)
-def _levtype_to_level_type() -> dict[str, str]:
-    """Map MARS level type abbreviations to earthkit-data level type names.
+def _levtype_to_level_type(levtype: str) -> str | None:
+    """Map a MARS level type abbreviation to its earthkit-data level type name, or None if it has none.
 
     earthkit-data identifies level types by *name* ("surface", "pressure", ...)
     and silently registers any unknown string as a brand new level type. MARS
     abbreviations ("sfc", "pl", ...) must therefore be translated before being
-    handed to ``Field.from_components``.
+    handed to ``Field.from_components``. The mapping is the single one in
+    :mod:`anemoi.transform.metadata`.
+
+    Parameters
+    ----------
+    levtype : str
+        The MARS level type abbreviation.
 
     Returns
     -------
-    dict[str, str]
-        Mapping of MARS abbreviation to earthkit-data level type name.
+    str or None
+        The earthkit-data level type name, or None when there is none.
     """
-    # earthkit-data does not re-export its level type registry anywhere public, so
-    # this reads it from its defining module. Deriving the mapping rather than
-    # hardcoding it means it cannot drift out of step with earthkit-data, and if the
-    # module is ever moved the ImportError is immediate and test-covered rather than
-    # silently producing bogus level types.
-    from earthkit.data.field.component.level_type import LevelTypes
+    from anemoi.transform.metadata import mars_value_to_component
 
-    return {t.value.abbreviation: t.value.name for t in LevelTypes}
+    level_type = mars_value_to_component("levtype", levtype)
+    return None if level_type == levtype else level_type
 
 
 def field_from_grib_keys(
@@ -105,7 +105,7 @@ def field_from_grib_keys(
         vertical["level"] = levelist
     if (levtype := grib_keys.get("levtype")) is not None:
         # Unknown abbreviations are left out rather than registered as new level types.
-        if (level_type := _levtype_to_level_type().get(levtype)) is not None:
+        if (level_type := _levtype_to_level_type(levtype)) is not None:
             vertical["level_type"] = level_type
         else:
             LOG.debug("No earthkit-data level type for levtype %r, leaving it as a label only.", levtype)

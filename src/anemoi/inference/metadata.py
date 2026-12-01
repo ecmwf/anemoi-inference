@@ -616,6 +616,32 @@ class Metadata(LegacyMixin):
         assert len(args) == 0, args
         assert len(kwargs) == 0, kwargs
 
+        # The naming scheme used when the training dataset was built is
+        # serialised in the dataset metadata; use the same scheme here so
+        # that fields are named identically at training and inference time.
+        variable_naming = self._dataset.get("variable_naming")
+        if variable_naming is not None:
+            from anemoi.transform.naming import create_naming
+
+            naming = create_naming(variable_naming)
+            return lambda field, metadata: naming.name(field)
+
+        # Older checkpoints carried the naming as an earthkit remapping
+        # (e.g. {"param_level": "{param}_{levelist}"}).
+        remapping = self._dataset.get("remapping")
+        if remapping:
+            from anemoi.transform.naming import create_naming_from_remapping
+            from anemoi.transform.naming import variable_naming_from_remapping
+
+            naming = create_naming_from_remapping(remapping)
+            if naming is not None:
+                warnings.warn(
+                    f"Checkpoint metadata carries a deprecated 'remapping' ({remapping}); "
+                    f"substituting the equivalent 'variable_naming' "
+                    f"({variable_naming_from_remapping(remapping)!r})."
+                )
+                return lambda field, metadata: naming.name(field)
+
         param_levelist_to_name: dict[tuple[Any, Any], str] = {}
         ambiguous_keys: set[tuple[Any, Any]] = set()
         for name, variable in self.typed_variables.items():
@@ -628,11 +654,12 @@ class Metadata(LegacyMixin):
             param_levelist_to_name.pop(key, None)
 
         def namer(field: Field, metadata: dict[str, Any]) -> str:
-            param, levelist, levtype = (
-                metadata.get("param"),
-                metadata.get("levelist"),
-                metadata.get("levtype"),
-            )
+            # Legacy checkpoints do not record the naming scheme; assume the
+            # historical default ({param}_{levelist}).
+            warnings.warn("Checkpoint does not record 'variable_naming'; assuming '{param}_{levelist}'")
+            param = metadata.get("param")
+            levelist = metadata.get("levelist")
+            levtype = metadata.get("levtype")
 
             # Bug in eccodes that returns levelist for single level fields in GRIB2
             if levtype in ("sfc", "o2d"):
