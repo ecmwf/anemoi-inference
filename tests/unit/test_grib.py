@@ -23,14 +23,14 @@ from anemoi.inference.testing.variables import z
 
 def _make_template(missing_value=9999):
     """Create a minimal GRIB2 template field from eccodes samples."""
-    import earthkit.data as ekd
     import eccodes
+    from anemoi.transform import FieldList
 
     raw = eccodes.codes_grib_new_from_samples("regular_ll_pl_grib2")
     eccodes.codes_set(raw, "missingValue", missing_value)
     message = eccodes.codes_get_message(raw)
     eccodes.codes_release(raw)
-    return ekd.from_source("memory", message).to_fieldlist()[0]
+    return FieldList.from_source("memory", message)[0]
 
 
 def _read_values(handle):
