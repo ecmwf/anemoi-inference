@@ -16,8 +16,8 @@ These values are then tested in the mock model.
 import logging
 from datetime import datetime, time, timezone
 
-import earthkit.data as ekd
 import numpy as np
+from anemoi.transform import FieldList
 
 from anemoi.inference.context import Context
 from anemoi.inference.fields import field_from_grib_keys
@@ -79,7 +79,7 @@ class DummyInput(EkdInput):
             current_state=current_state,
         )
 
-    def _fields(self, dates: list[Date], variables) -> ekd.FieldList:
+    def _fields(self, dates: list[Date], variables) -> FieldList:
         """Generate fields for the given dates and variables.
 
         Parameters
@@ -91,7 +91,7 @@ class DummyInput(EkdInput):
 
         Returns
         -------
-        ekd.FieldList
+        FieldList
             The generated fields.
         """
 
@@ -128,7 +128,7 @@ class DummyInput(EkdInput):
                 )
                 result.append(field)
 
-        return ekd.create_fieldlist(result)
+        return FieldList.from_fields(result)
 
     def template_lookup(self, name: str) -> dict:
         """Lookup a template by name.

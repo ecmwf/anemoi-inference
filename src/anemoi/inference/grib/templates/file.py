@@ -12,7 +12,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal
 
-import earthkit.data as ekd
+from anemoi.transform import Field, FieldList
 
 from anemoi.inference.decorators import main_argument
 from anemoi.inference.inputs.ekd import find_variable
@@ -66,9 +66,9 @@ class FileTemplates(TemplateProvider):
 
     @cached_property
     def _data(self):
-        return ekd.from_source("file", self.path).to_fieldlist()
+        return FieldList.from_source("file", self.path)
 
-    def template(self, variable: str, lookup: dict[str, Any], state: State, **kwargs) -> ekd.Field | None:
+    def template(self, variable: str, lookup: dict[str, Any], state: State, **kwargs) -> Field | None:
         if self.variables and variable not in self.variables:
             return None
 

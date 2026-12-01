@@ -36,11 +36,11 @@ def check_grib(
     **kwargs,
 ) -> None:
     LOG.info(f"Checking GRIB file: {file}")
-    import earthkit.data as ekd
     import numpy as np
+    from anemoi.transform import FieldList
     from earthkit.data.utils.dates import to_datetime
 
-    ds = ekd.from_source("file", file).to_fieldlist()
+    ds = FieldList.from_source("file", file)
 
     assert len(ds) > 0, "No fields found in the GRIB file."
 
@@ -104,11 +104,11 @@ def check_grib_cutout(
     """check shape and values of inner region against a reference GRIB"""
 
     LOG.info(f"Checking cutout: {file}")
-    import earthkit.data as ekd
     import numpy as np
+    from anemoi.transform import FieldList
 
-    ds = ekd.from_source("file", file).to_fieldlist()
-    ref_ds = ekd.from_source("file", reference_grib).to_fieldlist()
+    ds = FieldList.from_source("file", file)
+    ref_ds = FieldList.from_source("file", reference_grib)
 
     if not reference_datetime:
         reference_datetime = (

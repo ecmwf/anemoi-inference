@@ -23,7 +23,7 @@ from collections.abc import Iterator, Mapping
 from functools import lru_cache
 from typing import Any
 
-import earthkit.data as ekd
+from anemoi.transform import Field, FieldList
 
 from anemoi.inference.types import FloatArray
 
@@ -65,8 +65,8 @@ def field_from_grib_keys(
     valid_datetime: Any | None = None,
     geography: dict[str, Any] | None = None,
     labels: dict[str, Any] | None = None,
-) -> ekd.Field:
-    """Build an earthkit-data field from values and a variable's GRIB keys.
+) -> Field:
+    """Build a field from values and a variable's GRIB keys.
 
     The GRIB keys are exposed twice: verbatim as labels, so that a MARS-style
     lookup returns exactly the configured value, and — for the keys earthkit-data
@@ -91,7 +91,7 @@ def field_from_grib_keys(
 
     Returns
     -------
-    ekd.Field
+    Field
         The created field.
     """
     all_labels: dict[str, Any] = {k: v for k, v in grib_keys.items() if isinstance(v, LABEL_TYPES)}
@@ -108,7 +108,7 @@ def field_from_grib_keys(
         else:
             LOG.debug("No earthkit-data level type for levtype %r, leaving it as a label only.", levtype)
 
-    return ekd.Field.from_components(
+    return Field.from_components(
         values=values,
         parameter={"variable": grib_keys.get("param", name)},
         time={"valid_datetime": valid_datetime} if valid_datetime is not None else None,
@@ -247,4 +247,4 @@ def name_fields(data: Any, namer: callable) -> Any:
         md = get_metadata_dict(f)
         name = namer(f, md)
         named.append(f.set(**{"labels.name": name}))
-    return ekd.create_fieldlist(named)
+    return FieldList.from_fields(named)
