@@ -430,6 +430,10 @@ class Runner(Context):
                 "layout": ("time", "ensemble", "grid", "variables"),
             }
 
+            if not metadata.variable_to_output_tensor_index:
+                # Input-only dataset: the model decodes only the datasets in the target template
+                continue
+
             target_template[dataset] = {
                 "variables": list(metadata.variable_to_output_tensor_index),
                 **{key: richer_batch[dataset][key] for key in ("latitudes", "longitudes", "layout", "data_type")},
@@ -442,8 +446,8 @@ class Runner(Context):
         )
 
         output = {}
-        for dataset, batch in richer_batch_output.items():
-            tensor = batch["values"]
+        for dataset in target_template:
+            tensor = richer_batch_output[dataset]["values"]
             assert tensor.ndim == len(target_template[dataset]["layout"]), (
                 f"[{dataset}] Expected output tensor shape {target_template[dataset]['layout']}, got {tensor.shape}"
             )

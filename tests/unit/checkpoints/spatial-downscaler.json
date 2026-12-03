@@ -1,0 +1,762 @@
+{
+ "version": "3.0",
+ "config": {
+  "data": {
+   "format": "zarr",
+   "frequency": "6h",
+   "datasets": {
+    "lres": {
+     "forcing": [
+      "2t",
+      "10u",
+      "10v",
+      "tp"
+     ],
+     "diagnostic": [],
+     "target": null,
+     "processors": {
+      "normalizer": {
+       "_target_": "anemoi.models.preprocessing.normalizer.InputNormalizer",
+       "config": {
+        "default": "mean-std"
+       }
+      }
+     },
+     "spatial_processor": {
+      "_target_": "anemoi.models.preprocessing.cross_grid_projector.CrossGridProjector",
+      "edges_name": null,
+      "edge_weight_attribute": null,
+      "src_node_weight_attribute": null,
+      "file_path": "o48-o96-linear.mat.npz",
+      "row_normalize": true,
+      "autocast": false
+     },
+     "tendency_statistics_file": null
+    },
+    "hres": {
+     "forcing": [
+      "cos_latitude",
+      "cos_longitude",
+      "sin_latitude",
+      "sin_longitude",
+      "cos_julian_day",
+      "cos_local_time",
+      "sin_julian_day",
+      "sin_local_time",
+      "lsm"
+     ],
+     "diagnostic": [
+      "2t",
+      "10u",
+      "10v",
+      "tp"
+     ],
+     "target": null,
+     "processors": {
+      "normalizer": {
+       "_target_": "anemoi.models.preprocessing.normalizer.InputNormalizer",
+       "config": {
+        "default": "mean-std",
+        "none": [
+         "cos_latitude",
+         "cos_longitude",
+         "sin_latitude",
+         "sin_longitude",
+         "cos_julian_day",
+         "cos_local_time",
+         "sin_julian_day",
+         "sin_local_time",
+         "lsm"
+        ],
+        "std": [
+         "tp"
+        ]
+       }
+      },
+      "postprocessor": {
+       "_target_": "anemoi.models.preprocessing.postprocessor.Postprocessor",
+       "config": {
+        "default": "none",
+        "relu": [
+         "tp"
+        ]
+       }
+      }
+     },
+     "spatial_processor": null,
+     "tendency_statistics_file": "tendency_statistics.npz"
+    }
+   }
+  },
+  "task": {
+   "_target_": "anemoi.training.tasks.SpatialDownscaler",
+   "offsets": [
+    "0H",
+    "6H"
+   ]
+  },
+  "training": {
+   "precision": "bf16-mixed"
+  },
+  "dataloader": {
+   "training": {
+    "datasets": {
+     "lres": {
+      "dataset_config": {
+       "dataset": "lres.zarr"
+      }
+     },
+     "hres": {
+      "dataset_config": {
+       "dataset": "hres.zarr"
+      }
+     }
+    }
+   },
+   "validation": {
+    "datasets": {
+     "lres": {
+      "dataset_config": {
+       "dataset": "lres.zarr"
+      }
+     },
+     "hres": {
+      "dataset_config": {
+       "dataset": "hres.zarr"
+      }
+     }
+    }
+   },
+   "test": {
+    "datasets": {
+     "lres": {
+      "dataset_config": {
+       "dataset": "lres.zarr"
+      }
+     },
+     "hres": {
+      "dataset_config": {
+       "dataset": "hres.zarr"
+      }
+     }
+    }
+   }
+  }
+ },
+ "seed": 3463633884,
+ "run_id": "35756e88-9021-4232-a100-a6b13c50d082",
+ "dataset": {
+  "lres": {
+   "frequency": "6h",
+   "variables": [
+    "2t",
+    "10u",
+    "10v",
+    "tp"
+   ],
+   "variables_metadata": {
+    "10u": {
+     "mars": {
+      "domain": "g",
+      "levtype": "sfc",
+      "date": 20170101,
+      "time": 600,
+      "step": 0,
+      "param": "10u",
+      "class": "ea",
+      "type": "an",
+      "stream": "oper",
+      "expver": "0001"
+     },
+     "units": "m s**-1",
+     "grib": {
+      "paramId": 165,
+      "shortName": "10u"
+     }
+    },
+    "10v": {
+     "mars": {
+      "domain": "g",
+      "levtype": "sfc",
+      "date": 20170101,
+      "time": 600,
+      "step": 0,
+      "param": "10v",
+      "class": "ea",
+      "type": "an",
+      "stream": "oper",
+      "expver": "0001"
+     },
+     "units": "m s**-1",
+     "grib": {
+      "paramId": 166,
+      "shortName": "10v"
+     }
+    },
+    "2t": {
+     "mars": {
+      "domain": "g",
+      "levtype": "sfc",
+      "date": 20170101,
+      "time": 600,
+      "step": 0,
+      "param": "2t",
+      "class": "ea",
+      "type": "an",
+      "stream": "oper",
+      "expver": "0001"
+     },
+     "units": "K",
+     "grib": {
+      "paramId": 167,
+      "shortName": "2t"
+     }
+    },
+    "tp": {
+     "mars": {
+      "domain": "g",
+      "levtype": "sfc",
+      "date": 20170101,
+      "time": 0,
+      "step": 6,
+      "param": "tp",
+      "class": "ea",
+      "type": "fc",
+      "stream": "oper",
+      "expver": "0001"
+     },
+     "process": "accumulation",
+     "period": [
+      "0h",
+      "6h"
+     ],
+     "units": "m",
+     "grib": {
+      "paramId": 228,
+      "shortName": "tp"
+     }
+    }
+   },
+   "shape": [
+    30,
+    4,
+    1,
+    10944
+   ],
+   "dtype": "float32",
+   "start_date": "2017-01-01T06:00:00",
+   "end_date": "2017-01-10T18:00:00"
+  },
+  "hres": {
+   "frequency": "6h",
+   "variables": [
+    "2t",
+    "10u",
+    "10v",
+    "tp",
+    "cos_latitude",
+    "cos_longitude",
+    "sin_latitude",
+    "sin_longitude",
+    "cos_julian_day",
+    "cos_local_time",
+    "sin_julian_day",
+    "sin_local_time",
+    "lsm"
+   ],
+   "variables_metadata": {
+    "10u": {
+     "mars": {
+      "class": "ea",
+      "date": 20170101,
+      "domain": "g",
+      "expver": "0001",
+      "levtype": "sfc",
+      "param": "10u",
+      "step": 0,
+      "stream": "oper",
+      "time": 600,
+      "type": "an"
+     }
+    },
+    "10v": {
+     "mars": {
+      "class": "ea",
+      "date": 20170101,
+      "domain": "g",
+      "expver": "0001",
+      "levtype": "sfc",
+      "param": "10v",
+      "step": 0,
+      "stream": "oper",
+      "time": 600,
+      "type": "an"
+     }
+    },
+    "2t": {
+     "mars": {
+      "class": "ea",
+      "date": 20170101,
+      "domain": "g",
+      "expver": "0001",
+      "levtype": "sfc",
+      "param": "2t",
+      "step": 0,
+      "stream": "oper",
+      "time": 600,
+      "type": "an"
+     }
+    },
+    "cos_julian_day": {
+     "computed_forcing": true,
+     "constant_in_time": false
+    },
+    "cos_latitude": {
+     "computed_forcing": true,
+     "constant_in_time": true
+    },
+    "cos_local_time": {
+     "computed_forcing": true,
+     "constant_in_time": false
+    },
+    "cos_longitude": {
+     "computed_forcing": true,
+     "constant_in_time": true
+    },
+    "lsm": {
+     "constant_in_time": true,
+     "mars": {
+      "class": "ea",
+      "date": 20170101,
+      "domain": "g",
+      "expver": "0001",
+      "levtype": "sfc",
+      "param": "lsm",
+      "step": 0,
+      "stream": "oper",
+      "time": 600,
+      "type": "an"
+     }
+    },
+    "sin_julian_day": {
+     "computed_forcing": true,
+     "constant_in_time": false
+    },
+    "sin_latitude": {
+     "computed_forcing": true,
+     "constant_in_time": true
+    },
+    "sin_local_time": {
+     "computed_forcing": true,
+     "constant_in_time": false
+    },
+    "sin_longitude": {
+     "computed_forcing": true,
+     "constant_in_time": true
+    },
+    "tp": {
+     "mars": {
+      "class": "ea",
+      "date": 20161231,
+      "domain": "g",
+      "expver": "0001",
+      "levtype": "sfc",
+      "param": "tp",
+      "step": 12,
+      "stream": "oper",
+      "time": 1800,
+      "type": "fc"
+     },
+     "period": [
+      "6h",
+      "12h"
+     ],
+     "process": "accumulation"
+    }
+   },
+   "shape": [
+    30,
+    13,
+    1,
+    40320
+   ],
+   "dtype": "float32",
+   "start_date": "2017-01-01T06:00:00",
+   "end_date": "2017-01-10T18:00:00"
+  }
+ },
+ "data_indices": {
+  "lres": {
+   "data": {
+    "input": {
+     "prognostic": [],
+     "diagnostic": [],
+     "forcing": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "target": [],
+     "full": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "name_to_index": {
+      "2t": 0,
+      "10u": 1,
+      "10v": 2,
+      "tp": 3
+     }
+    },
+    "output": {
+     "prognostic": [],
+     "diagnostic": [],
+     "forcing": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "target": [],
+     "full": [],
+     "name_to_index": {
+      "2t": 0,
+      "10u": 1,
+      "10v": 2,
+      "tp": 3
+     }
+    }
+   },
+   "model": {
+    "input": {
+     "prognostic": [],
+     "diagnostic": [],
+     "forcing": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "target": [],
+     "full": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "name_to_index": {
+      "2t": 0,
+      "10u": 1,
+      "10v": 2,
+      "tp": 3
+     }
+    },
+    "output": {
+     "prognostic": [],
+     "diagnostic": [],
+     "forcing": [],
+     "target": [],
+     "full": [],
+     "name_to_index": {}
+    }
+   }
+  },
+  "hres": {
+   "data": {
+    "input": {
+     "prognostic": [],
+     "diagnostic": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "forcing": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+     ],
+     "target": [],
+     "full": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+     ],
+     "name_to_index": {
+      "2t": 0,
+      "10u": 1,
+      "10v": 2,
+      "tp": 3,
+      "cos_latitude": 4,
+      "cos_longitude": 5,
+      "sin_latitude": 6,
+      "sin_longitude": 7,
+      "cos_julian_day": 8,
+      "cos_local_time": 9,
+      "sin_julian_day": 10,
+      "sin_local_time": 11,
+      "lsm": 12
+     }
+    },
+    "output": {
+     "prognostic": [],
+     "diagnostic": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "forcing": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+     ],
+     "target": [],
+     "full": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "name_to_index": {
+      "2t": 0,
+      "10u": 1,
+      "10v": 2,
+      "tp": 3,
+      "cos_latitude": 4,
+      "cos_longitude": 5,
+      "sin_latitude": 6,
+      "sin_longitude": 7,
+      "cos_julian_day": 8,
+      "cos_local_time": 9,
+      "sin_julian_day": 10,
+      "sin_local_time": 11,
+      "lsm": 12
+     }
+    }
+   },
+   "model": {
+    "input": {
+     "prognostic": [],
+     "diagnostic": [],
+     "forcing": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+     ],
+     "target": [],
+     "full": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+     ],
+     "name_to_index": {
+      "cos_latitude": 0,
+      "cos_longitude": 1,
+      "sin_latitude": 2,
+      "sin_longitude": 3,
+      "cos_julian_day": 4,
+      "cos_local_time": 5,
+      "sin_julian_day": 6,
+      "sin_local_time": 7,
+      "lsm": 8
+     }
+    },
+    "output": {
+     "prognostic": [],
+     "diagnostic": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "forcing": [],
+     "target": [],
+     "full": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "name_to_index": {
+      "2t": 0,
+      "10u": 1,
+      "10v": 2,
+      "tp": 3
+     }
+    }
+   }
+  }
+ },
+ "timestamp": "2026-12-01T09:39:34.767797+00:00",
+ "metadata_inference": {
+  "seed": 3463633884,
+  "base_seed": 3851827018,
+  "run_id": "35756e88-9021-4232-a100-a6b13c50d082",
+  "dataset_names": [
+   "lres",
+   "hres"
+  ],
+  "lres": {
+   "data_type": "gridded",
+   "grid_size": 10944,
+   "data_indices": {
+    "input": {
+     "2t": 0,
+     "10u": 1,
+     "10v": 2,
+     "tp": 3
+    },
+    "output": {}
+   },
+   "variable_types": {
+    "forcing": [
+     "2t",
+     "10u",
+     "10v",
+     "tp"
+    ],
+    "target": [],
+    "prognostic": [],
+    "diagnostic": []
+   },
+   "timesteps": {
+    "relative_date_indices_training": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "input_relative_date_indices": [
+     0,
+     1
+    ],
+    "output_relative_date_indices": [
+     0,
+     1
+    ],
+    "timestep": "0H",
+    "input_offsets": [
+     "0h",
+     "6h"
+    ],
+    "output_offsets": [
+     "0h",
+     "6h"
+    ],
+    "advance_map": {
+     "inin": [],
+     "outin": []
+    }
+   }
+  },
+  "hres": {
+   "data_type": "gridded",
+   "grid_size": 40320,
+   "data_indices": {
+    "input": {
+     "cos_latitude": 0,
+     "cos_longitude": 1,
+     "sin_latitude": 2,
+     "sin_longitude": 3,
+     "cos_julian_day": 4,
+     "cos_local_time": 5,
+     "sin_julian_day": 6,
+     "sin_local_time": 7,
+     "lsm": 8
+    },
+    "output": {
+     "2t": 0,
+     "10u": 1,
+     "10v": 2,
+     "tp": 3
+    }
+   },
+   "variable_types": {
+    "forcing": [
+     "cos_latitude",
+     "cos_longitude",
+     "sin_latitude",
+     "sin_longitude",
+     "cos_julian_day",
+     "cos_local_time",
+     "sin_julian_day",
+     "sin_local_time",
+     "lsm"
+    ],
+    "target": [],
+    "prognostic": [],
+    "diagnostic": [
+     "2t",
+     "10u",
+     "10v",
+     "tp"
+    ]
+   },
+   "timesteps": {
+    "relative_date_indices_training": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "input_relative_date_indices": [
+     0,
+     1
+    ],
+    "output_relative_date_indices": [
+     0,
+     1
+    ],
+    "timestep": "0H",
+    "input_offsets": [
+     "0h",
+     "6h"
+    ],
+    "output_offsets": [
+     "0h",
+     "6h"
+    ],
+    "advance_map": {
+     "inin": [],
+     "outin": []
+    }
+   }
+  },
+  "task": "spatial_downscaler"
+ },
+ "uuid": "3741e735-166b-489f-aa72-f31c919f9645"
+}

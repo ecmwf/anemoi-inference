@@ -96,6 +96,100 @@ all boundaries, giving a continuous timeline:
 
 This only has an effect if left boundary and right boundary are both disabled.
 
+spatial-downscaler
+------------------
+
+Runs a trained spatial downscaler. The model maps its input datasets
+(e.g. coarse fields and fine-grid forcings) onto its output datasets at
+the *same* valid times. It is not autoregressive: nothing is fed back,
+and each model call reads its inputs afresh at its own dates. Datasets
+without output variables are input only and are not written.
+
+The timing is set by three values:
+
+- **offsets**: the valid times of one model call, relative to its
+  start. They are set in training (the ``offsets`` of the
+  ``SpatialDownscaler`` task) and stored in the checkpoint. Inputs and
+  outputs share them. They are not forecast lead times: ``[0h, 6h]``
+  means one call reads and predicts two snapshots, 6 hours apart.
+- **spacing**: the gap between the offsets, e.g. ``6h``. The offsets
+  must be evenly spaced.
+- **span**: the time one call covers, ``number of offsets × spacing``.
+
+.. list-table::
+   :header-rows: 1
+
+   - - Offsets
+     - Spacing
+     - Span (minimum and default window)
+   - - ``[0h, 6h]``
+     - 6h
+     - 12h
+   - - ``[0h, 3h]``
+     - 3h
+     - 6h
+   - - ``[0h, 6h, 12h]``
+     - 6h
+     - 18h
+   - - ``[0h]``
+     - none
+     - none, ``window`` must be set
+
+``window`` is how far to advance between two model calls. Call ``s``
+produces ``date + s × window + offset`` for each offset; with offsets
+``[0h, 6h]`` that is ``(date, date + 6h)``, then
+``(date + window, date + window + 6h)``, and so on.
+
+- By default, ``window`` is the span, giving a continuous timeline.
+- A configured ``window`` must be at least the span, otherwise two
+  calls would write the same valid time.
+- It must also be a multiple of the spacing, otherwise inputs would be
+  requested at times the input data is unlikely to have.
+- A ``window`` longer than the span leaves gaps: with offsets
+  ``[0h, 6h]``, ``window: 24h`` gives 0h, 6h, 24h, 30h, ...
+- With a single offset there is no spacing, so ``window`` has to be
+  given and any positive value is accepted.
+
+.. code:: yaml
+
+   runner:
+     spatial_downscaler:
+       window: 24h
+
+The ``lead_time`` sets the number of calls,
+``ceil(lead_time / window)``, and valid times after
+``date + lead_time`` are not written. A valid time equal to
+``lead_time`` is only written if it falls inside a call that runs: with
+offsets ``[0h, 6h]`` and ``lead_time: 12h``, one call runs and 12h is
+not written. There is no initial state, as the first offset is itself a
+prediction.
+
+Each dataset takes its own input. A low-resolution dataset is passed on
+its native grid; the model projects it onto the high-resolution grid
+itself:
+
+.. code:: yaml
+
+   input:
+     lres:
+       dataset: /path/to/low-resolution.zarr
+     hres:
+       dataset: /path/to/high-resolution-forcings.zarr
+   output:
+     hres:
+       netcdf: hres.nc
+
+Each call draws one sample from a diffusion model. The sampling
+schedule and sampler can be overridden with ``predict_kwargs``:
+
+.. code:: yaml
+
+   predict_kwargs:
+     schedule_params:
+       num_steps: 20
+     sampler_params:
+       sampler: heun
+
 device:
 =======
 
