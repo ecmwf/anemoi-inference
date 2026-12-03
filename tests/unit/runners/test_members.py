@@ -8,6 +8,7 @@
 # nor does it submit to any jurisdiction.
 
 import datetime
+import itertools
 from typing import Any
 
 import numpy as np
@@ -23,12 +24,19 @@ from anemoi.inference.testing import fake_checkpoints
 from anemoi.inference.testing.mock_model import SimpleMockModel
 from anemoi.inference.types import State
 
+SEED = 7
 ONE_OUTPUT_STEP = {"data": {"timesteps": {"output_relative_date_indices": [2]}}}
 
-# one checkpoint per branch of `Runner.predict_step`
+# one checkpoint per branch of `Runner.predict_step`, the multi-dataset one with two output steps per model call
 CHECKPOINTS = {
     "single-dataset": ("unit/checkpoints/simple.ckpt", {}),
-    "multi-dataset": ("unit/checkpoints/multi-single.ckpt", {"metadata_inference": ONE_OUTPUT_STEP}),
+    "multi-dataset": (
+        "unit/checkpoints/multi-single.ckpt",
+        {
+            "config": {"training": {"multistep_output": 2}},
+            "metadata_inference": {"data": {"timesteps": {"output_relative_date_indices": [2, 3]}}},
+        },
+    ),
     "richer-batch": (
         "unit/checkpoints/multi-single.ckpt",
         {"version": "3.0", "metadata_inference": {"data": {**ONE_OUTPUT_STEP["data"], "data_type": "gridded"}}},
@@ -58,7 +66,7 @@ def _runner(checkpoint: str, patch_metadata: dict, **kwargs: Any) -> Runner:
         device="cpu",
         input="dummy",
         output="none",
-        seed=7,
+        seed=SEED,
         lead_time="18h",
         patch_metadata=patch_metadata,
         **kwargs,
@@ -105,7 +113,7 @@ def test_members(branch: str) -> None:
     runner = _runner(*CHECKPOINTS[branch])
     init = datetime.datetime(2020, 1, 1)
     states = _input_states(runner, init)
-    lead_time = "18h"  # three model calls
+    lead_time = "18h"  # three model calls, or two with two output steps each
 
     def alone(member: int | None, input_states: dict[str, State] = states) -> list:
         return [_fields(s) for s in runner.run(input_states=input_states, lead_time=lead_time, member=member)]
@@ -116,6 +124,7 @@ def test_members(branch: str) -> None:
             assert [next(iter(s.values()))["member"] for s in step] == members
             for member, s in zip(members, step):
                 result[member].append(_fields(s))
+        assert not torch.is_inference_mode_enabled()
         return result
 
     # no member: no reseed, the random stream goes on from one forecast to the next
@@ -129,18 +138,49 @@ def test_members(branch: str) -> None:
     assert not _equal(member, alone(1))
     for members in ([0, 1, 2], [2, 0], [3, 2, 1]):
         assert _equal(ensemble(members)[2], member)
+    tensors = runner.run_members(input_states=states, lead_time=lead_time, members=[0], return_numpy=False)
+    assert all(isinstance(f, torch.Tensor) for state in next(tensors)[0].values() for f in state["fields"].values())
+    tensors.close()
+
+    # an ensemble closes its forecasts when closed early, and raises if a forecast ends before the others
+    run, forecasts = runner.run, []
+
+    def record(**kwargs: Any) -> Any:
+        forecasts.append(run(**kwargs))
+        return forecasts[-1]
+
+    def truncate(**kwargs: Any) -> Any:
+        yield from itertools.islice(run(**kwargs), 1 if kwargs["member"] == 0 else None)
+
+    runner.run = record
+    early = runner.run_members(input_states=states, lead_time=lead_time, members=[0, 1])
+    next(early)
+    early.close()
+    assert all(forecast.gi_frame is None for forecast in forecasts)
+    runner.run = truncate
+    with pytest.raises(ValueError):
+        list(runner.run_members(input_states=states, lead_time=lead_time, members=[0, 1]))
+    del runner.run
+
+    # a time zone in UTC gives the seed of the naive date
+    utc = {name: {**state, "date": init.replace(tzinfo=datetime.timezone.utc)} for name, state in states.items()}
+    assert _equal(alone(2, utc), member)
 
     # interleaved with a forecast without a member
     interleaved, default = [], runner.run(input_states=states, lead_time=lead_time)
-    for s, _ in zip(runner.run(input_states=states, lead_time=lead_time, member=2), default):
-        interleaved.append(_fields(s))
+    with torch.inference_mode():  # the two forecasts leave inference mode out of order
+        for s, _ in zip(runner.run(input_states=states, lead_time=lead_time, member=2), default):
+            interleaved.append(_fields(s))
+        default.close()
     assert _equal(interleaved, member)
 
-    # the seed of every model call is `member_seed(seed, date, member, call)`
-    expected, forecast = [], runner.run(input_states=states, lead_time=lead_time)
-    for call in range(3):
-        torch.manual_seed(member_seed(runner.seed, init, 2, call))
-        expected.append(_fields(next(forecast)))
+    # the seed of every model call is `member_seed(seed, date, member, call)`, set before the `next()` that makes it
+    expected, outputs = [], runner.checkpoint.multi_step_output
+    torch.manual_seed(member_seed(SEED, init, 2, 0))
+    for i, step in enumerate(runner.run(input_states=states, lead_time=lead_time)):
+        expected.append(_fields(step))
+        if (i + 1) % outputs == 0:
+            torch.manual_seed(member_seed(SEED, init, 2, (i + 1) // outputs))
     assert _equal(expected, member)
 
     # two init times on one runner
@@ -175,15 +215,18 @@ def test_members_temporal_downscaler(monkeypatch: pytest.MonkeyPatch) -> None:
     window = runner.temporal_downscaling_window
 
     member = [_fields(s) for s in runner.run(input_states=states, lead_time=window, member=1)]
-    assert len(member) == 3  # the left bound, an input, then the two outputs of the model call
+    assert len(member) == 3  # the left bound (an input), then the two outputs of the model call
 
-    ensemble = [_fields(step[1]) for step in runner.run_members(input_states=states, lead_time=window, members=[0, 1])]
+    ensemble = []
+    for step in runner.run_members(input_states=states, lead_time=window, members=[0, 1]):
+        assert [s["data"]["member"] for s in step] == [0, 1]
+        ensemble.append(_fields(step[1]))
     assert _equal(ensemble, member)
     assert not _equal([_fields(s) for s in runner.run(input_states=states, lead_time=window, member=0)], member)
 
     # the model call is seeded with `member_seed(seed, date, member, 0)`, whenever the first `next()` happened
     forecast = runner.run(input_states=states, lead_time=window)
     expected = [_fields(next(forecast))]
-    torch.manual_seed(member_seed(runner.seed, init, 1, 0))
+    torch.manual_seed(member_seed(SEED, init, 1, 0))
     expected += [_fields(s) for s in forecast]
     assert _equal(expected, member)
