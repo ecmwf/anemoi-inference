@@ -10,6 +10,7 @@
 
 import datetime
 import itertools
+import json
 import logging
 import math
 import os
@@ -17,7 +18,9 @@ import sys
 import warnings
 from collections.abc import Generator
 from functools import cached_property
-from typing import TYPE_CHECKING, Any, Literal, Union
+from typing import TYPE_CHECKING
+from typing import Any
+from typing import Union
 
 import numpy as np
 from anemoi.transform.variables import Variable
@@ -25,7 +28,9 @@ from anemoi.utils.config import DotDict
 from anemoi.utils.dates import frequency_to_timedelta as to_timedelta
 from anemoi.utils.logs import OnceLogger
 from anemoi.utils.timer import Timer
-from pydantic import BaseModel, ConfigDict
+from earthkit.data.utils.dates import to_datetime
+from pydantic import BaseModel
+from pydantic import ConfigDict
 
 from anemoi.inference.config.run import RunConfiguration
 from anemoi.inference.config.utils import input_types_config, multi_datasets_config
@@ -41,7 +46,11 @@ from anemoi.inference.post_processors import create_post_processor
 from anemoi.inference.pre_processors import create_pre_processor
 from anemoi.inference.processor import Processor
 from anemoi.inference.tensors import TensorHandler
-from anemoi.inference.types import DataRequest, FloatArray, State
+from anemoi.inference.types import DataRequest
+from anemoi.inference.types import Date
+from anemoi.inference.types import FloatArray
+from anemoi.inference.types import InputKind
+from anemoi.inference.types import State
 
 from .checkpoint import Checkpoint
 from .context import Context
@@ -702,7 +711,7 @@ class Runner(Context):
         Returns
         -------
         list[DataRequest]
-            The patched data requests, as a processor may split a request into several.
+            The patched data requests.
         """
         requests = [request]
 
@@ -710,6 +719,136 @@ class Runner(Context):
             requests = [out for req in requests for out in processor.patch_data_requests(req)]
 
         return requests
+
+    def _request_reference_date(self, reference_date: Date | None = None) -> datetime.datetime:
+        """Return the given or configured reference date, which is required."""
+        reference_date = self.reference_date if reference_date is None else reference_date
+        if reference_date is None:
+            raise ValueError("A reference date is needed to compute the data requests, set `date` in the config.")
+        return to_datetime(reference_date)
+
+    def data_request_dates(
+        self,
+        dataset_name: str,
+        kind: InputKind,
+        reference_date: Date | None = None,
+    ) -> list[datetime.datetime]:
+        """Return the dates that must be requested for a full run, for one kind of input.
+
+        Parameters
+        ----------
+        dataset_name : str
+            The name of the dataset.
+        kind : InputKind
+            The kind of input.
+        reference_date : Date, optional
+            The start of the run, by default the reference date of the runner.
+
+        Returns
+        -------
+        list[datetime.datetime]
+            The sorted dates.
+        """
+        reference_date = self._request_reference_date(reference_date)
+        initial_dates = [reference_date + h for h in self.checkpoint.multi_dataset_metadata[dataset_name].lagged]
+
+        match kind:
+            case "prognostics":
+                return sorted(set(initial_dates))
+            case "constant_forcings":
+                return [reference_date]
+            case "dynamic_forcings" | "boundary_forcings":
+                dates = set(initial_dates)
+                for _step, valid_dates, next_dates, _is_last_step in self.forecast_stepper(
+                    reference_date, to_timedelta(self.config.lead_time)
+                ):
+                    dates.update(valid_dates)
+                    dates.update(next_dates)
+                return sorted(dates)
+            case _:
+                raise ValueError(f"Unknown input kind: {kind}")
+
+    def data_requests(
+        self,
+        dataset_name: str,
+        *,
+        reference_dates: list[Date] | None = None,
+        include: list[str] | None = None,
+        exclude: list[str] | None = None,
+        **kwargs: Any,
+    ) -> list[DataRequest]:
+        """Return the data requests needed for a full run of a dataset, each patched by its own input.
+
+        Parameters
+        ----------
+        dataset_name : str
+            The name of the dataset.
+        reference_dates : list[Date], optional
+            The starts of the runs, by default the reference date of the runner.
+        include : list[str], optional
+            Variable categories to include.
+        exclude : list[str], optional
+            Variable categories to exclude.
+        **kwargs : Any
+            Passed on to :meth:`Metadata.mars_requests`.
+
+        Returns
+        -------
+        list[DataRequest]
+            The requests, flattened and without duplicates.
+        """
+        if reference_dates is None:
+            reference_dates = [self._request_reference_date()]
+
+        metadata = self.checkpoint.multi_dataset_metadata[dataset_name]
+        selected = set(metadata.select_variables(include=include, exclude=exclude, has_mars_requests=True))
+
+        inputs: dict[InputKind, dict[str, Input]] = {
+            "prognostics": self.prognostics_inputs,
+            "constant_forcings": self.constant_forcings_inputs,
+            "dynamic_forcings": self.dynamic_forcings_inputs,
+            "boundary_forcings": self.boundary_forcings_inputs,
+        }
+
+        result: list[DataRequest] = []
+        seen: set[str] = set()
+
+        for kind, kind_inputs in inputs.items():
+            input = kind_inputs.get(dataset_name)
+            if input is None:
+                continue
+
+            if kind == "boundary_forcings" and not metadata.has_supporting_array("output_mask"):
+                # Boundary forcings are only read by limited area models
+                continue
+
+            variables = [v for v in input.variables if v in selected]
+            if not variables:
+                # Nothing to retrieve, e.g. all the dynamic forcings are computed
+                continue
+
+            dates = sorted(
+                {
+                    date
+                    for reference_date in reference_dates
+                    for date in self.data_request_dates(dataset_name, kind, reference_date)
+                }
+            )
+
+            requests = metadata.mars_requests(
+                dates=dates,
+                variables=variables,
+                patch_request=input.patch_data_request,
+                **kwargs,
+            )
+
+            for request in requests:
+                key = json.dumps(request, sort_keys=True, default=str)
+                if key not in seen:
+                    seen.add(key)
+                    result.append(request)
+
+        return result
 
     def _configure_parallel_runner(self: "ParallelRunnerMixin") -> None:
         """Configure the parallel runner (only applies when using the `parallel` runner).
@@ -836,7 +975,7 @@ class Runner(Context):
 
     def create_input(
         self,
-        input_type: Literal["prognostics", "constant_forcings", "dynamic_forcings", "boundary_forcings"],
+        input_type: InputKind,
         dataset_name: str,
         metadata: Metadata,
     ) -> Input:

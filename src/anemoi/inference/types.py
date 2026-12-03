@@ -25,6 +25,9 @@ State = dict[str, Any]
 DataRequest = dict[str, Any]
 """A dictionary that represent a data request, like MARS, CDS, OpenData, ..."""
 
+InputKind = Literal["prognostics", "constant_forcings", "dynamic_forcings", "boundary_forcings"]
+"""The kind of an input of a runner."""
+
 Date = Union[str, datetime.datetime, int]
 """A date can be a string, a datetime object or an integer. It will always be converted to a datetime object."""
 

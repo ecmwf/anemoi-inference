@@ -20,8 +20,12 @@ from anemoi.inference.config.run import RunConfiguration
 from anemoi.inference.lazy import torch
 from anemoi.inference.metadata import Metadata
 from anemoi.inference.profiler import ProfilingLabel
-from anemoi.inference.runner import Runner, RunnerClasses
-from anemoi.inference.types import DataRequest, FloatArray, State
+from anemoi.inference.runner import Runner
+from anemoi.inference.runner import RunnerClasses
+from anemoi.inference.types import Date
+from anemoi.inference.types import FloatArray
+from anemoi.inference.types import InputKind
+from anemoi.inference.types import State
 
 from . import runner_registry
 
@@ -103,21 +107,20 @@ class TemporalDownscalerMultiOutRunner(Runner):
                 "`fill_timeline_with_input` is set to True, but the model is predicting the left boundary, so this configuration has no effect."
             )
 
-    def patch_data_request(self, request: DataRequest, dataset_name: str) -> list[DataRequest]:
-        """Set sensible defaults when this runner is used with the `retrieve` command."""
-        requests = super().patch_data_request(request.copy(), dataset_name)
+    def data_request_dates(
+        self,
+        dataset_name: str,
+        kind: InputKind,
+        reference_date: Date | None = None,
+    ) -> list[datetime.datetime]:
+        """Return the dates to request: the reference date for constants, else every window boundary."""
+        reference_date = self._request_reference_date(reference_date)
 
-        for req in requests:
-            # by default the `time` will be two initialisation times, e.g. 0000 and 0600
-            # instead, we want one initialisation time and use `step` to get the input forecast based on the lead time.
-            if self.reference_date is not None:
-                req["date"] = f"{self.reference_date.strftime('%Y-%m-%d')}"
-                req["time"] = f"{self.reference_date.hour * 100:04d}"
-            step_hours = int(self.temporal_downscaling_window.total_seconds() // 3600)
-            lead_time_hours = int(self.lead_time.total_seconds() // 3600)
-            req["step"] = list(range(0, lead_time_hours + step_hours, step_hours))
+        if kind == "constant_forcings":
+            return [reference_date]
 
-        return requests
+        num_windows = int(self.lead_time / self.temporal_downscaling_window)
+        return [reference_date + window_idx * self.temporal_downscaling_window for window_idx in range(num_windows + 1)]
 
     def execute(self) -> None:
         """Execute the temporal downscaler runner with support for multiple temporal downscaling periods."""
@@ -142,7 +145,7 @@ class TemporalDownscalerMultiOutRunner(Runner):
         self.constants_states: dict[str, State] = {}
         for dataset in self.tensor_handlers:
             self.constants_states[dataset] = self.constant_forcings_inputs[dataset].create_input_state(
-                dates=[self.reference_date], constant=True, ref_date_index=0
+                dates=[self.reference_date], ref_date_index=0
             )
             for key in self.constants_states[dataset]["fields"].keys():
                 self.constants_states[dataset]["fields"][key] = np.concatenate(

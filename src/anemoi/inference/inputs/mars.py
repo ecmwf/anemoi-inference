@@ -130,30 +130,15 @@ def postproc(grid: str | list[float] | None, area: list[float] | str | None) -> 
     return pproc
 
 
-def retrieve(
-    requests: list[dict[str, Any]],
-    grid: str | list[float] | None,
-    area: list[float] | None,
-    patch: Any | None = None,
-    log: bool = True,
-    **kwargs: Any,
-) -> Any:
-    """Retrieve data from MARS.
+def retrieve(requests: list[dict[str, Any]], log: bool = True) -> Any:
+    """Send the requests to MARS.
 
     Parameters
     ----------
     requests : List[Dict[str, Any]]
         The list of requests to be retrieved.
-    grid : Optional[Union[str, List[float]]]
-        The grid for the retrieval.
-    area : Optional[List[float]]
-        The area for the retrieval.
-    patch : Optional[Any], optional
-        Optional patch for the request, by default None.
     log : bool, optional
         Whether to log the requests, by default True.
-    **kwargs : Any
-        Additional keyword arguments.
 
     Returns
     -------
@@ -173,23 +158,12 @@ def retrieve(
 
         return ",".join(f"{k}={v}" for k, v in mars.items())
 
-    pproc = postproc(grid, area)
-
     result = ekd.from_source("empty").to_fieldlist()
     for r in requests:
-        if r.get("class") in ("rd", "ea"):
-            r["class"] = "od"
-
         # ECMWF operational data has stream oper for 00 and 12 UTC and scda for 06 and 18 UTC
 
         if r.get("type") == "fc" and r.get("stream") == "oper" and r["time"] in ("0600", "1800"):
             r["stream"] = "scda"
-
-        r.update(pproc)
-        r.update(kwargs)
-
-        if patch:
-            r = patch(r)
 
         LOG.debug("%s", _(r))
 
@@ -235,11 +209,11 @@ class MarsInput(GribInput, RequestInput):
         log : bool
             Whether to log the requests to MARS, by default True.
         pre_processors : list of ProcessorConfig or None, optional
-            List of pre-processors to apply to the input. If None, no pre-processing is performed.
+            The pre-processors to apply to the input.
         purpose : str or None, optional
-            The purpose of the input (e.g., 'forcings', 'constants'). Used for debugging and logging.
+            The purpose of the input.
         from_forecast : bool
-            Whether to get data from a forecast, i.e. selecting from step, rather than basedate.
+            Whether to get data from a forecast, i.e. selecting from step.
         **kwargs : Any
             Additional keyword to pass to the request to MARS.
         """
@@ -282,7 +256,12 @@ class MarsInput(GribInput, RequestInput):
 
             dates = [d - step for d in dates]
 
-        return super().build_requests(variables, dates)
+        return self.metadata.mars_requests(
+            variables=variables,
+            dates=dates,
+            use_grib_paramid=self.context.use_grib_paramid,
+            patch_request=self.patch_data_request,
+        )
 
     def _retrieve(self, requests: list[DataRequest], **kwargs: Any) -> Any:
         """Retrieve data from MARS for the given requests.
@@ -299,18 +278,36 @@ class MarsInput(GribInput, RequestInput):
         Any
             The retrieved data.
         """
-        retrieval_kwargs = self.kwargs.copy()
-        retrieval_kwargs.update(kwargs)
-        retrieval_kwargs.setdefault("expver", "0001")
-        retrieval_kwargs.setdefault("grid", self.metadata.grid)
-        retrieval_kwargs.setdefault("area", self.metadata.area)
+        return retrieve(requests, log=self.log)
 
-        return retrieve(
-            requests,
-            patch=self.patch,
-            log=self.log,
-            **retrieval_kwargs,
+    def patch_data_request(self, request: DataRequest) -> list[DataRequest]:
+        """Apply the settings of the input (class, grid, area, keywords, patches) to the expanded requests.
+
+        Parameters
+        ----------
+        request : DataRequest
+            The data request.
+
+        Returns
+        -------
+        list[DataRequest]
+            The patched data requests.
+        """
+        pproc = postproc(
+            self.kwargs.get("grid", self.metadata.grid),
+            self.kwargs.get("area", self.metadata.area),
         )
+        settings = {k: v for k, v in self.kwargs.items() if k not in ("grid", "area")}
+        settings.setdefault("expver", "0001")
+
+        requests: list[DataRequest] = []
+        for r in super().patch_data_request(request):
+            r = {**r, **pproc}
+            if r.get("class") in ("rd", "ea", ["rd"], ["ea"]):
+                r["class"] = "od"
+            r.update(settings)
+            requests.append(self.patch(r))
+        return requests
 
     def patch(self, request: dict[str, Any]) -> dict[str, Any]:
         """Patch the given request with predefined patches.
@@ -326,7 +323,14 @@ class MarsInput(GribInput, RequestInput):
             The patched request.
         """
         for match, keys in self.patches:
-            if all(request.get(k) == v for k, v in match.items()):
+            for k, v in match.items():
+                current = request.get(k)
+                # A value that is a list of one is the same as that value
+                if isinstance(current, (list, tuple)) and len(current) == 1:
+                    current = current[0]
+                if current != v:
+                    break
+            else:
                 request.update(keys)
         return request
 

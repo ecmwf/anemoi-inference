@@ -25,12 +25,8 @@ from .grib import GribInput
 LOG = logging.getLogger(__name__)
 
 
-def retrieve(
-    requests: list[dict[str, Any]],
-    configs: dict | None = None,
-    **kwargs: Any,
-) -> Any:
-    """Retrieve data from MARS.
+def retrieve(requests: list[dict[str, Any]], configs: dict | None = None) -> Any:
+    """Send the requests to FDB.
 
     Parameters
     ----------
@@ -38,8 +34,6 @@ def retrieve(
         The list of requests to be retrieved.
     configs : dict, optional
         The FDB configs to use.
-    **kwargs : Any
-        Additional keyword arguments.
 
     Returns
     -------
@@ -49,7 +43,6 @@ def retrieve(
 
     sources: list = []
     for r in requests:
-        r.update(kwargs)
         LOG.debug("%s", r)
         sources.append(ekd.from_source("fdb", r, **configs or {}))
     return ekd.from_source("multi", sources).to_fieldlist()
@@ -96,7 +89,7 @@ class FDBInput(GribInput, RequestInput):
         purpose : str, optional
             The purpose of the input.
         from_forecast: bool
-            Whether to get data from a forecast, i.e. selecting from step, rather than base date.
+            Whether to get data from a forecast, i.e. selecting from step.
         kwargs : dict, optional
             Additional keyword arguments for the request to FDB.
         """
@@ -133,13 +126,33 @@ class FDBInput(GribInput, RequestInput):
         list[DataRequest]
             The list of requests.
         """
-        requests = super().build_requests(variables, dates)
+        requests = self.metadata.mars_requests(
+            variables=variables,
+            dates=dates,
+            use_grib_paramid=self.context.use_grib_paramid,
+            patch_request=self.patch_data_request,
+        )
 
         # NOTE: this is a temporary workaround for #191
         for request in requests:
             request["param"] = [self.param_id_map.get(p, p) for p in request["param"]]
 
         return requests
+
+    def patch_data_request(self, request: DataRequest) -> list[DataRequest]:
+        """Apply the keywords of the input to the expanded requests.
+
+        Parameters
+        ----------
+        request : DataRequest
+            The data request.
+
+        Returns
+        -------
+        list[DataRequest]
+            The patched data requests.
+        """
+        return [{**r, **self.kwargs} for r in super().patch_data_request(request)]
 
     def _retrieve(self, requests: list[DataRequest], **kwargs: Any) -> Any:
         """Retrieve data from FDB for the given requests.
@@ -156,13 +169,6 @@ class FDBInput(GribInput, RequestInput):
         Any
             The retrieved data.
         """
-        retrieval_kwargs = self.kwargs.copy()
-        retrieval_kwargs.update(kwargs)
-
         LOG.debug("FDB requests: %s", requests)
 
-        return retrieve(
-            requests=requests,
-            configs=self.configs,
-            **retrieval_kwargs,
-        )
+        return retrieve(requests=requests, configs=self.configs)

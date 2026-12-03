@@ -16,12 +16,13 @@ from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
 from typing import Any
 
-from anemoi.utils.dates import frequency_to_timedelta
 from earthkit.data.utils.dates import to_datetime
 
 from anemoi.inference.checkpoint import Checkpoint
 from anemoi.inference.metadata import VARIABLE_CATEGORIES
-from anemoi.inference.types import DataRequest, Date
+from anemoi.inference.runner import Runner
+from anemoi.inference.types import DataRequest
+from anemoi.inference.types import Date
 from anemoi.inference.variables import Variables
 
 from ..config.run import RunConfiguration
@@ -52,7 +53,6 @@ def checkpoint_to_requests(
     dataset_name: str,
     date: Date,
     staging_dates: str | None = None,
-    forecast_dates: bool = False,
     use_grib_paramid: bool = False,
     dont_fail_for_missing_paramid: bool = False,
     extra: list[str] | None = None,
@@ -60,8 +60,7 @@ def checkpoint_to_requests(
     use_scda: bool = False,
     include: list[str] | None = None,
     exclude: list[str] | None = None,
-    lead_time: Any | None = None,
-    time_step: Any | None = None,
+    runner: Runner | None = None,
 ) -> list[DataRequest]:
     """Convert a checkpoint to a list of data requests.
 
@@ -75,8 +74,6 @@ def checkpoint_to_requests(
         The date for the data request.
     staging_dates : str, optional
         Path to a file with staging dates.
-    forecast_dates : bool, optional
-        Whether to use forecast dates (for forcings).
     use_grib_paramid : bool, optional
         Whether to use GRIB parameter IDs.
     dont_fail_for_missing_paramid : bool, optional
@@ -84,17 +81,15 @@ def checkpoint_to_requests(
     extra : list of str, optional
         Additional request values.
     patch_request : Callable[[DataRequest], DataRequest | list[DataRequest]], optional
-        Function to patch the data request, returning a list of requests.
+        Function to patch the data request, returning a list of requests. Not used with a runner.
     use_scda : bool, optional
         Whether to use SCDA stream for 6/18 input time.
     include : Optional[List[str]]
         Categories to include.
     exclude : Optional[List[str]]
         Categories to exclude.
-    lead_time : Optional[Any]
-        The lead time for the data request (used with forecast_dates).
-    time_step : Optional[Any]
-        The time step for the data request (used with forecast_dates).
+    runner : Optional[Runner]
+        If given, the requests of a full run of the runner, each patched by its own input.
 
     Returns
     -------
@@ -121,44 +116,59 @@ def checkpoint_to_requests(
     area = metadata.area
     grid = metadata.grid
 
-    more = postproc(grid, area)
+    # With a runner, the grid and area set by the inputs are kept
+    defaults = postproc(grid, area)
 
+    more = {}
     for r in extra or []:
         k, v = r.split("=")
         more[k] = v
 
-    if staging_dates:
-        dates = set()
-        with open(staging_dates) as f:
-            for line in f:
-                date = to_datetime(line.strip())
-                dates.update([date + h for h in metadata.lagged])
-        dates = sorted(dates)
+    if runner is not None:
+        if staging_dates:
+            with open(staging_dates) as f:
+                reference_dates = [to_datetime(line.strip()) for line in f if line.strip()]
+        else:
+            reference_dates = [to_datetime(date)]
+
+        mars_requests = runner.data_requests(
+            dataset_name,
+            reference_dates=reference_dates,
+            include=include,
+            exclude=exclude,
+            use_grib_paramid=use_grib_paramid,
+            always_split_time=use_scda,
+            dont_fail_for_missing_paramid=dont_fail_for_missing_paramid,
+        )
     else:
-        date = to_datetime(date)
-        dates = [date + h for h in metadata.lagged]
+        if staging_dates:
+            dates = set()
+            with open(staging_dates) as f:
+                for line in f:
+                    date = to_datetime(line.strip())
+                    dates.update([date + h for h in metadata.lagged])
+            dates = sorted(dates)
+        else:
+            date = to_datetime(date)
+            dates = [date + h for h in metadata.lagged]
 
-    if forecast_dates:
-        new_dates = set()
-        for date in dates:
-            d = date
-            last = d + lead_time
-            while d <= last:
-                new_dates.add(d)
-                d += time_step
-
-        dates = sorted(new_dates)
+        mars_requests = metadata.mars_requests(
+            dates=dates,
+            variables=variables,
+            use_grib_paramid=use_grib_paramid,
+            patch_request=patch_request,
+            always_split_time=use_scda,
+            dont_fail_for_missing_paramid=dont_fail_for_missing_paramid,
+        )
 
     requests = []
-    for r in metadata.mars_requests(
-        dates=dates,
-        variables=variables,
-        use_grib_paramid=use_grib_paramid,
-        patch_request=patch_request,
-        always_split_time=use_scda,
-        dont_fail_for_missing_paramid=dont_fail_for_missing_paramid,
-    ):
+    for r in mars_requests:
         r = r.copy()
+        if runner is None:
+            r.update(defaults)
+        else:
+            for k, v in defaults.items():
+                r.setdefault(k, v)
         r.update(more)
         if use_scda:
             _patch_scda(r)
@@ -205,7 +215,6 @@ class RetrieveCmd(Command):
         command_parser.add_argument("--date", type=str, help="Date")
         command_parser.add_argument("--output", type=str, default=None, help="Output file")
         command_parser.add_argument("--staging-dates", type=str, help="Path to a file with staging dates")
-        command_parser.add_argument("--forecast-dates", action="store_true", help="Use forecast dates (for forcings)")
         command_parser.add_argument("--extra", action="append", help="Additional request values. Can be repeated")
         command_parser.add_argument("--use-scda", action="store_true", help="Use scda stream for 6/18 input time")
         command_parser.add_argument("--use-grib-paramid", action="store_true", help="Use paramId instead of param.")
@@ -264,11 +273,12 @@ class RetrieveCmd(Command):
         config: RunConfiguration = RunConfiguration.load(args.config, args.overrides, defaults=args.defaults)
 
         runner = create_runner(config)
-        lead_time = frequency_to_timedelta(config.lead_time)
-        time_step = frequency_to_timedelta(runner.checkpoint.timestep)
 
-        if args.staging_dates is None and args.date is None:
-            raise ValueError("Either 'date' or 'staging_dates' must be provided.")
+        # Without `--date`, the date of the config is used
+        date = args.date if args.date is not None else config.date
+
+        if args.staging_dates is None and date is None:
+            raise ValueError("Either 'date' (as an argument or in the config) or 'staging_dates' must be provided.")
 
         if args.input_type is not None:
             include_exclude = Variables.input_type_to_include_exclude(args.input_type)
@@ -280,18 +290,15 @@ class RetrieveCmd(Command):
         requests = checkpoint_to_requests(
             runner.checkpoint,
             dataset_name=args.dataset_name,
-            date=args.date,
+            date=date,
             extra=args.extra,
             staging_dates=args.staging_dates,
-            forecast_dates=args.forecast_dates,
             use_grib_paramid=config.use_grib_paramid or args.use_grib_paramid,
             dont_fail_for_missing_paramid=args.dont_fail_for_missing_paramid,
-            patch_request=lambda r: runner.patch_data_request(r, args.dataset_name),
             use_scda=args.use_scda,
             include=args.include if args.include else None,
             exclude=args.exclude if args.exclude else None,
-            lead_time=lead_time,
-            time_step=time_step,
+            runner=runner,
         )
 
         if len(requests) > 1:
