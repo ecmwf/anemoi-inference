@@ -293,6 +293,8 @@ class Runner(Context):
             If set, the global random number generator is seeded before every model call with
             `member_seed(seed, date, member, call)`, `seed` being the runner's seed (the `seed` option) and
             `date` the date of the input state, and every output state carries the index under `member`.
+            Without the `seed` option the runner's seed differs in every process, so members are reproducible
+            only with `seed` set.
             Only the model call is seeded: random numbers drawn elsewhere are not. The seeding happens in
             `Runner.predict_step`, so a runner overriding it must call `super().predict_step`.
             A member run leaves the global generator in the state of its last model call, which changes the
