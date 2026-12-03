@@ -559,6 +559,7 @@ class FieldlistInput(EkdInput):
         metadata: Metadata,
         *,
         path: str,
+        from_forecast: bool = False,
         **kwargs: Any,
     ) -> None:
         """Initialise the FieldlistInput.
@@ -573,9 +574,13 @@ class FieldlistInput(EkdInput):
               - "/path/to/*.grib"
               - "/path/to/**/*.grib2"
               - "/path/to/directory/"
+        from_forecast : bool
+            Whether to get data from a forecast, i.e. selecting from step,
+            rather than from the base date.
         **kwargs : Any
             Additional keyword arguments.
         """
+        self.from_forecast = from_forecast
         super().__init__(context, metadata, **kwargs)
         self.path = path
 
@@ -618,10 +623,13 @@ class FieldlistInput(EkdInput):
             self._fieldlist,
             dates=dates,
             current_state=current_state,
+            select_reference_date=self.from_forecast,
         )
 
     def default_initial_date(self) -> datetime:
-        # most recent valid datetime from the fieldlist
+        # most recent date from the fieldlist
+        if self.from_forecast:
+            return self._fieldlist.order_by(**{"time.base_datetime": "ascending"})[-1].time.base_datetime()
         return self._fieldlist.order_by(**{"time.valid_datetime": "ascending"})[-1].time.valid_datetime()
 
     @cached_property
