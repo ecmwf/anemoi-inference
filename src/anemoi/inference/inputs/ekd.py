@@ -29,10 +29,15 @@ from anemoi.inference.context import Context
 from anemoi.inference.decorators import format_dataset_name, main_argument
 from anemoi.inference.fields import name_fields
 from anemoi.inference.metadata import Metadata
-from anemoi.inference.types import Date, FloatArray, State
+from anemoi.inference.types import DataRequest
+from anemoi.inference.types import Date
+from anemoi.inference.types import FloatArray
+from anemoi.inference.types import State
 
 from ..checks import check_data
 from ..input import Input
+from .utils import convert_dates_to_steps
+from .utils import request_datetimes
 
 LOG = logging.getLogger(__name__)
 
@@ -161,6 +166,21 @@ class EkdInput(Input):
         self._namer = namer if namer is not None else self.metadata.default_namer()
         assert callable(self._namer), type(self._namer)
 
+    def _base_datetimes(self, dates: list[datetime]) -> list[datetime]:
+        """Return the base datetimes accepted when selecting by reference date.
+
+        Parameters
+        ----------
+        dates : list[datetime]
+            The selected valid dates.
+
+        Returns
+        -------
+        list[datetime]
+            The base datetimes.
+        """
+        return [to_datetime(self.reference_date)]
+
     def _filter_by_time(
         self, data: ekd.FieldList, *, dates: list[datetime], select_reference_date: bool = False
     ) -> ekd.FieldList:
@@ -174,7 +194,7 @@ class EkdInput(Input):
         dates : list[datetime]
             The list of valid dates to filter by.
         select_reference_date : bool, optional
-            Whether to also include the reference date when filtering, by default False
+            Whether to also select by base datetime, by default False
 
         Returns
         -------
@@ -186,12 +206,7 @@ class EkdInput(Input):
 
         if select_reference_date:
             assert self.reference_date is not None, "Reference date must be set when selecting reference date."
-            datetime_selection.update(
-                {
-                    "metadata.dataDate": int(self.reference_date.strftime("%Y%m%d")),
-                    "metadata.dataTime": int(self.reference_date.strftime("%H%M")),
-                }
-            )
+            datetime_selection["time.base_datetime"] = [d.isoformat() for d in self._base_datetimes(dates)]
         with Timer("") as timer:
             subset_data = data.sel(**datetime_selection)
             timer.title = f"Selecting {len(subset_data)}/{len(data)} fields by {dict_to_human(datetime_selection)}"
@@ -253,6 +268,7 @@ class EkdInput(Input):
         dtype: DTypeLike = np.float32,
         flatten: bool = True,
         ref_date_index: int = -1,
+        select_reference_date: bool = False,
         **kwargs,
     ) -> State:
         """Create a state from an ekd.FieldList.
@@ -280,6 +296,8 @@ class EkdInput(Input):
             Whether to flatten the data.
         ref_date_index: int = -1
             The index in `dates` to use as reference date for the state.
+        select_reference_date: bool, optional
+            Also select by the reference date.
         **kwargs : Any
             Additional arguments for selecting the variable.
 
@@ -315,11 +333,16 @@ class EkdInput(Input):
                     )
                     raise e
 
-        state = dict(date=dates[ref_date_index], latitudes=latitudes, longitudes=longitudes, fields=fields)
+        state = dict(
+            date=dates[ref_date_index],
+            latitudes=latitudes,
+            longitudes=longitudes,
+            fields=fields,
+        )
 
         dates = sorted([to_datetime(d) for d in dates])
         state["fields"] = self._filter_by_time(
-            state["fields"], dates=dates, select_reference_date=kwargs.get("select_reference_date", False)
+            state["fields"], dates=dates, select_reference_date=select_reference_date
         )
 
         # allow hooks to operate on the FieldList before conversion to numpy, but after subsetting by time
@@ -354,7 +377,10 @@ class EkdInput(Input):
                 state_fields[name][date_idx] = field.to_numpy(dtype=dtype, flatten=flatten)
             except ValueError:
                 LOG.error(
-                    "Error with field %s: expected shape=%s, got shape=%s", name, state_fields[name].shape, field.shape
+                    "Error with field %s: expected shape=%s, got shape=%s",
+                    name,
+                    state_fields[name].shape,
+                    field.shape,
                 )
                 LOG.error("dates %s", dates)
                 LOG.error("number_of_grid_points %s", self.metadata.number_of_grid_points)
@@ -445,7 +471,14 @@ class EkdInput(Input):
             **kwargs,
         )
 
-    def _load_forcings_state(self, fields: ekd.FieldList, *, dates: list[Date], current_state: State) -> State:
+    def _load_forcings_state(
+        self,
+        fields: ekd.FieldList,
+        *,
+        dates: list[Date],
+        current_state: State,
+        **kwargs,
+    ) -> State:
         """Load the forcings state.
 
         Parameters
@@ -456,6 +489,8 @@ class EkdInput(Input):
             The list of dates to load.
         current_state : Dict[str, Any]
             The current state.
+        **kwargs : Any
+            Additional keyword arguments for loading the forcings state.
 
         Returns
         -------
@@ -469,6 +504,7 @@ class EkdInput(Input):
             longitudes=current_state.get("longitudes", None),
             dtype=np.float32,
             flatten=True,
+            **kwargs,
         )
 
     def set_private_attributes(self, state: State, fields: ekd.FieldList) -> None:  # type: ignore
@@ -631,3 +667,244 @@ class FieldlistInput(EkdInput):
             return ekd.from_source("empty").to_fieldlist()  # type: ignore[reportReturnType]
 
         return ekd.from_source("file", path).to_fieldlist()  # type: ignore[reportReturnType]
+
+
+class RequestInput(EkdInput):
+    """An earthkit input that retrieves fields from a request-based source (MARS, FDB).
+
+    Subclasses implement :meth:`_retrieve`. With ``from_forecast``, dates are converted to forecast steps.
+    """
+
+    # Private request keys set by pre-processors, removed by `patch_data_request`
+    WINDOW_END_KEY = "_window_end"
+    DATETIMES_KEY = "_datetimes"
+
+    def __init__(self, *args: Any, from_forecast: bool = False, **kwargs: Any) -> None:
+        """Initialise the RequestInput.
+
+        Parameters
+        ----------
+        from_forecast : bool
+            Whether to get data from a forecast, i.e. selecting from step.
+        *args : Any
+            Positional arguments forwarded to :class:`EkdInput`.
+        **kwargs : Any
+            Keyword arguments forwarded to :class:`EkdInput`.
+        """
+        self.from_forecast = from_forecast
+        super().__init__(*args, **kwargs)
+
+    def _base_datetimes(self, dates: list[datetime]) -> list[datetime]:
+        """Return the reference date and the selected dates before it, as the runs started there."""
+        reference_date = to_datetime(self.reference_date)
+        return [reference_date] + sorted({d for d in dates if d < reference_date})
+
+    def patch_data_request(self, request: DataRequest) -> list[DataRequest]:
+        """Patch a data request, converting dates to forecast steps with ``from_forecast``.
+
+        Dates before the reference date are step 0 of their own run, later dates are steps of the run at
+        the reference date. A ``_window_end`` request is routed whole to a single run.
+
+        Parameters
+        ----------
+        request : DataRequest
+            The data request to patch.
+
+        Returns
+        -------
+        list[DataRequest]
+            The patched data requests, without the private keys.
+
+        Raises
+        ------
+        ValueError
+            If ``from_forecast`` is set and the reference date is not.
+        """
+        requests = super().patch_data_request(request)
+
+        private_keys = (self.WINDOW_END_KEY, self.DATETIMES_KEY)
+
+        if not self.from_forecast:
+            return [{k: v for k, v in req.items() if k not in private_keys} for req in requests]
+
+        if self.reference_date is None:
+            raise ValueError(
+                "Reference date is not set but 'from_forecast' is True, cannot convert dates to forecast steps."
+            )
+        base_date = to_datetime(self.reference_date)
+
+        converted: list[DataRequest] = []
+        for req in requests:
+            dates = request_datetimes(req)
+            window_end = req.get(self.WINDOW_END_KEY)
+            req = {k: v for k, v in req.items() if k not in private_keys}
+
+            if window_end is not None:
+                # A window ending at or before the reference date is a run started at its start
+                if to_datetime(window_end) <= base_date:
+                    converted.append(self._run_request(req, dates, min(dates)))
+                else:
+                    converted.append(self._run_request(req, dates, base_date))
+                continue
+
+            converted.extend(self._run_request(req, [date], date) for date in dates if date < base_date)
+            after = [date for date in dates if date >= base_date]
+            if after:
+                converted.append(self._run_request(req, after, base_date))
+
+        return converted
+
+    def _run_request(self, request: DataRequest, dates: list[datetime], run_date: datetime) -> DataRequest:
+        """Ask for the valid ``dates`` as steps of the run started at ``run_date``."""
+        patched = dict(request)
+        patched["step"] = convert_dates_to_steps(dates, base_date=run_date, allow_negative=False)
+        patched["date"] = [run_date.strftime("%Y-%m-%d")]
+        patched["time"] = [run_date.strftime("%H%M")]
+        return patched
+
+    def create_input_state(self, *, dates: list[Date], ref_date_index: int = -1, **kwargs: Any) -> State:
+        """Create the input state for the given dates.
+
+        Parameters
+        ----------
+        dates : list[Date]
+            The list of dates for which to create the input state.
+        ref_date_index : int, optional
+            The index in `dates` to use as reference date for the state.
+        **kwargs : Any
+            Additional keyword arguments.
+
+        Returns
+        -------
+        State
+            The created input state.
+        """
+        return self._create_input_state(
+            self.retrieve(self.variables, dates=dates),
+            variables=self.variables,
+            dates=dates,
+            ref_date_index=ref_date_index,
+            **kwargs,
+        )
+
+    def load_forcings_state(self, *, dates: list[Date], current_state: State) -> State:
+        """Load the forcings state for the given dates.
+
+        Parameters
+        ----------
+        dates : list[Date]
+            The list of dates for which to load the forcings state.
+        current_state : State
+            The current state to be updated with the loaded forcings state.
+
+        Returns
+        -------
+        State
+            The loaded forcings state.
+        """
+        return self._load_forcings_state(
+            self.retrieve(self.variables, dates=dates),
+            dates=dates,
+            current_state=current_state,
+        )
+
+    def retrieve(self, variables: list[str], dates: list[Date], **kwargs: Any) -> ekd.FieldList:
+        """Retrieve data for the given variables and dates.
+
+        Parameters
+        ----------
+        variables : list[str]
+            The list of variables to retrieve.
+        dates : list[Date]
+            The list of dates for which to retrieve the data.
+        **kwargs : Any
+            Additional keyword arguments forwarded to :meth:`_retrieve`.
+
+        Returns
+        -------
+        ekd.FieldList
+            The retrieved data.
+        """
+        requests = self.build_requests(variables, dates)
+
+        if not requests:
+            raise ValueError(f"No requests for {variables} ({dates})")
+
+        return self._retrieve(requests, **kwargs)
+
+    def build_requests(self, variables: list[str], dates: list[Date]) -> list[Any]:
+        """Build the list of retrieval requests from the checkpoint metadata.
+
+        Parameters
+        ----------
+        variables : list[str]
+            The list of variables to retrieve.
+        dates : list[Date]
+            The list of dates for which to retrieve the data.
+
+        Returns
+        -------
+        list[Any]
+            The list of requests.
+        """
+        return self.metadata.mars_requests(
+            variables=variables,
+            dates=dates,
+            use_grib_paramid=self.context.use_grib_paramid,
+            patch_request=self.patch_data_request,
+        )
+
+    def _retrieve(self, requests: list[Any], **kwargs: Any) -> ekd.FieldList:
+        """Retrieve fields for the given requests, to be implemented by subclasses.
+
+        Parameters
+        ----------
+        requests : list[Any]
+            The list of requests to retrieve.
+        **kwargs : Any
+            Additional keyword arguments.
+
+        Returns
+        -------
+        ekd.FieldList
+            The retrieved data.
+        """
+        raise NotImplementedError(f"{self.__class__.__name__} must implement `_retrieve`")
+
+    def _load_forcings_state(
+        self,
+        fields: ekd.FieldList,
+        *,
+        dates: list[Date],
+        current_state: State,
+        **kwargs,
+    ) -> State:
+        """Load the forcings state.
+
+        Parameters
+        ----------
+        fields : ekd.FieldList
+            The fields to load.
+        dates : List[Any]
+            The list of dates to load.
+        current_state : Dict[str, Any]
+            The current state.
+        **kwargs : Any
+            Additional keyword arguments.
+
+        Returns
+        -------
+        State
+            The loaded forcings state.
+        """
+        kwargs.setdefault("select_reference_date", self.from_forecast)
+
+        return self._create_state(
+            fields,
+            dates=dates,
+            latitudes=current_state.get("latitudes", None),
+            longitudes=current_state.get("longitudes", None),
+            dtype=np.float32,
+            flatten=True,
+            **kwargs,
+        )

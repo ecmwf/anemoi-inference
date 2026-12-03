@@ -214,6 +214,36 @@ for ERA5 data, `product_type: 'reanalysis'` is needed.
 .. literalinclude:: yaml/inputs_10.yaml
    :language: yaml
 
+**********************************
+ Forcings from a forecast (mars)
+**********************************
+
+With ``from_forecast: true`` (implied by ``type: fc`` for ``mars`` and
+``fdb``), the requested valid dates are turned into steps of forecast
+runs. With ``t0`` the date of the run (``date`` in the configuration):
+
+-  a field valid at or after ``t0`` is a step of the run started at
+   ``t0``;
+-  a field valid at ``T`` before ``t0`` (for example the forcings at
+   ``t0 - 6h`` when the input dates are ``t0 - 6h`` and ``t0``) is step
+   ``0`` of the run started at ``T``.
+
+.. code:: yaml
+
+   date: 2023-06-01T00:00:00
+   lead_time: 240h
+
+   dynamic_forcings:
+     mars:
+       class: od
+       type: fc
+       stream: oper
+
+For the model time step of ``6h`` and the date ``2023-06-01T00``, the
+forcings valid at ``2023-05-31T18`` come from step 0 of the run of
+``2023-05-31T18``, and those valid at ``2023-06-01T00`` from step 0 of the
+run of ``2023-06-01T00``.
+
 ********
  cutout
 ********
