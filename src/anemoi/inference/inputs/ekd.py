@@ -567,6 +567,7 @@ class FieldlistInput(EkdInput):
         metadata: Metadata,
         *,
         path: str,
+        from_forecast: bool = False,
         **kwargs: Any,
     ) -> None:
         """Initialise the FieldlistInput.
@@ -581,9 +582,13 @@ class FieldlistInput(EkdInput):
               - "/path/to/*.grib"
               - "/path/to/**/*.grib2"
               - "/path/to/directory/"
+        from_forecast : bool
+            Whether the file holds a forecast, with the default initial date at its base date.
+            Fields are selected by valid date only, so the file must hold one forecast.
         **kwargs : Any
             Additional keyword arguments.
         """
+        self.from_forecast = from_forecast
         super().__init__(context, metadata, **kwargs)
         self.path = path
 
@@ -609,6 +614,8 @@ class FieldlistInput(EkdInput):
     def load_forcings_state(self, *, dates: list[Date], current_state: State) -> State:
         """Load the forcings state for the given variables and dates.
 
+        The fields are selected by valid date only: a file holds one forecast, with ``from_forecast`` or not.
+
         Parameters
         ----------
         dates : List[Date]
@@ -621,15 +628,12 @@ class FieldlistInput(EkdInput):
         State
             The loaded forcings state.
         """
-
-        return self._load_forcings_state(
-            self._fieldlist,
-            dates=dates,
-            current_state=current_state,
-        )
+        return self._load_forcings_state(self._fieldlist, dates=dates, current_state=current_state)
 
     def default_initial_date(self) -> datetime:
-        # most recent valid datetime from the fieldlist
+        # most recent date from the fieldlist
+        if self.from_forecast:
+            return self._fieldlist.order_by(**{"time.base_datetime": "ascending"})[-1].time.base_datetime()
         return self._fieldlist.order_by(**{"time.valid_datetime": "ascending"})[-1].time.valid_datetime()
 
     @cached_property
