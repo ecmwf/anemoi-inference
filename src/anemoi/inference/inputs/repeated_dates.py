@@ -16,7 +16,9 @@ from anemoi.utils.dates import as_datetime
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
 from anemoi.inference.state import concat_states
-from anemoi.inference.types import Date, State
+from anemoi.inference.types import DataRequest
+from anemoi.inference.types import Date
+from anemoi.inference.types import State
 
 from ..input import Input
 from . import create_input, input_registry
@@ -122,3 +124,18 @@ class RepeatedDatesInput(Input):
         state["_input"] = self
 
         return state
+
+    def patch_data_request(self, request: DataRequest) -> list[DataRequest]:
+        """Patch the data request for the repeated-dates input.
+
+        Parameters
+        ----------
+        request : DataRequest
+            The data request to patch.
+
+        Returns
+        -------
+        list[DataRequest]
+            The patched data requests, as given by the wrapped source.
+        """
+        return self.source.patch_data_request(request)

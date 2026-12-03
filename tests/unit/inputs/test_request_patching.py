@@ -19,6 +19,8 @@ from earthkit.data.core.fieldlist import FieldList
 from anemoi.inference.config.run import RunConfiguration
 from anemoi.inference.inputs.dummy import DummyInput
 from anemoi.inference.inputs.ekd import RequestInput
+from anemoi.inference.inputs.repeated_dates import RepeatedDatesInput
+from anemoi.inference.inputs.split import SplitInput
 from anemoi.inference.processor import Processor
 from anemoi.inference.runners import create_runner
 from anemoi.inference.testing import fake_checkpoints, files_for_tests
@@ -488,3 +490,163 @@ def test_filter_by_time_without_reference_date_selection_only_uses_valid_dates()
     selected = input._filter_by_time(fields, dates=[T0 - hours(6)])
 
     assert len(selected) == 2
+
+
+class _StubSource:
+    """A stand-in input that patches requests by splitting them on `key` and marking them."""
+
+    def __init__(self, variables: list[str], mark: str, key: str | None = None):
+        self.variables = variables
+        self.mark = mark
+        self.key = key
+
+    def patch_data_request(self, request: dict) -> list[dict]:
+        values = request[self.key] if self.key else [None]
+        out = []
+        for value in values:
+            req = {**request, self.mark: True}
+            if self.key:
+                req[self.key] = value
+            out.append(req)
+        return out
+
+
+def make_split_input(*splits) -> SplitInput:
+    input = SplitInput.__new__(SplitInput)
+    input.splits = list(splits)
+    return input
+
+
+def test_split_input_returns_list_and_flattens_fan_out():
+    input = make_split_input(
+        _StubSource(["2t", "msl"], "a", key="levtype"),
+        _StubSource(["10u"], "b"),
+    )
+
+    patched = input.patch_data_request({"param": ["2t", "10u"], "levtype": ["sfc", "pl"]})
+
+    # Split `a` fans its own params out in two, split `b` patches its own, and the lists are flattened
+    assert patched == [
+        {"param": ["2t"], "levtype": "sfc", "a": True},
+        {"param": ["2t"], "levtype": "pl", "a": True},
+        {"param": ["10u"], "levtype": ["sfc", "pl"], "b": True},
+    ]
+
+
+def test_split_input_only_patches_with_matching_splits():
+    input = make_split_input(
+        _StubSource(["2t"], "a"),
+        _StubSource(["10u"], "b"),
+    )
+
+    assert input.patch_data_request({"param": ["10u"]}) == [{"param": ["10u"], "b": True}]
+    assert input.patch_data_request({"param": ["q"]}) == [{"param": ["q"]}]
+    assert input.patch_data_request({"param": "10u"}) == [{"param": "10u", "b": True}]
+
+
+def test_split_input_keeps_params_of_no_split_unpatched():
+    input = make_split_input(
+        _StubSource(["2t"], "a"),
+        _StubSource(["10u"], "b"),
+    )
+
+    request = {"param": ["q", "2t", "msl", "10u"], "levtype": "sfc"}
+
+    patched = input.patch_data_request(request)
+
+    assert request == {"param": ["q", "2t", "msl", "10u"], "levtype": "sfc"}  # not modified
+    assert patched == [
+        {"param": ["2t"], "levtype": "sfc", "a": True},
+        {"param": ["10u"], "levtype": "sfc", "b": True},
+        {"param": ["q", "msl"], "levtype": "sfc"},
+    ]
+
+
+def test_split_input_matches_params_through_the_mars_metadata():
+    class _Source(_StubSource):
+        metadata = MagicMock(
+            variables_metadata={
+                "q_500": {"mars": {"param": "q", "levelist": 500}},
+                "2t": {"mars": {"param": "2t"}},
+                "no_mars": {},
+            }
+        )
+
+    input = make_split_input(_Source(["q_500", "no_mars"], "a"), _StubSource(["2t"], "b"))
+
+    patched = input.patch_data_request({"param": ["q", "2t", "no_mars"]})
+
+    # The variable `q_500` is the MARS param `q`, a variable without MARS metadata is matched by name
+    assert patched == [
+        {"param": ["q", "no_mars"], "a": True},
+        {"param": ["2t"], "b": True},
+    ]
+
+
+class _StreamInput(_RequestInput):
+    """A `RequestInput` setting its stream on the requests, as MARS or FDB inputs do."""
+
+    def __init__(self, *args, stream: str, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.stream = stream
+
+    def patch_data_request(self, request):
+        return [{**req, "stream": self.stream} for req in super().patch_data_request(request)]
+
+
+def make_stream_input(variable: str, *, stream: str, from_forecast: bool) -> _StreamInput:
+    context = MagicMock()
+    context.reference_date = T0
+    context.patch_data_request.side_effect = lambda request, dataset_name: [request]
+
+    metadata = MagicMock()
+    metadata.dataset_name = "test"
+    metadata.default_namer.return_value = lambda field, original_metadata: "var"
+    metadata.variables_metadata = {variable: {"mars": {"param": variable}}}
+
+    return _StreamInput(context, metadata, variables=[variable], from_forecast=from_forecast, stream=stream)
+
+
+def test_split_input_patches_each_child_with_its_own_params_only():
+    # `2t` is read as is, `tcw` from a forecast: the 18h step is converted once, for `tcw` only
+    input = make_split_input(
+        make_stream_input("2t", stream="oper", from_forecast=False),
+        make_stream_input("tcw", stream="enfo", from_forecast=True),
+    )
+
+    patched = input.patch_data_request({"date": ["2024-06-02"], "time": ["0600"], "param": ["2t", "tcw"]})
+
+    assert patched == [
+        {"date": ["2024-06-02"], "time": ["0600"], "param": ["2t"], "stream": "oper"},
+        {"date": ["2024-06-01"], "time": ["1200"], "step": [18], "param": ["tcw"], "stream": "enfo"},
+    ]
+
+
+def test_split_input_flattens_several_requests_from_a_child():
+    # A forecast child splits dates before the reference date into one request each
+    input = make_split_input(
+        make_stream_input("tcw", stream="enfo", from_forecast=True),
+        make_stream_input("2t", stream="oper", from_forecast=False),
+    )
+
+    patched = input.patch_data_request(
+        {"date": ["2024-06-01"], "time": ["0600", "1200", "1800"], "param": ["tcw", "2t"]}
+    )
+
+    assert patched == [
+        {"date": ["2024-06-01"], "time": ["0600"], "step": [0], "param": ["tcw"], "stream": "enfo"},
+        {"date": ["2024-06-01"], "time": ["1200"], "step": [0, 6], "param": ["tcw"], "stream": "enfo"},
+        {"date": ["2024-06-01"], "time": ["0600", "1200", "1800"], "param": ["2t"], "stream": "oper"},
+    ]
+
+
+def test_repeated_dates_input_forwards_the_list_from_its_source():
+    input = RepeatedDatesInput.__new__(RepeatedDatesInput)
+    input.source = _StubSource(["2t"], "a", key="levtype")
+
+    patched = input.patch_data_request({"param": ["2t"], "levtype": ["sfc", "pl"]})
+
+    assert patched == [
+        {"param": ["2t"], "levtype": "sfc", "a": True},
+        {"param": ["2t"], "levtype": "pl", "a": True},
+    ]
