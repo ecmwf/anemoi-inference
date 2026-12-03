@@ -67,10 +67,11 @@ can set ``seed`` to the value found in its log.
  Producing several ensemble members
 ***********************************
 
-A run of ``anemoi-inference`` produces a single forecast, and there is
-no built-in notion of ensemble member. To produce an ensemble of ``N``
-members, run the model ``N`` times with a different seed each time, and
-write each run to a different output.
+A run of ``anemoi-inference run`` produces a single forecast: the
+command line has no notion of ensemble member. To produce an ensemble of
+``N`` members, run the model ``N`` times with a different seed each
+time, and write each run to a different output. To run members from
+Python instead, see :ref:`usage-ensembles-python`.
 
 For example, with a configuration file ``config.yaml`` that contains:
 
@@ -105,8 +106,8 @@ unless you collect the seeds from the logs.
 
 .. note::
 
-   ``anemoi-inference`` does not derive the seed from a member number.
-   It is up to you to choose seeds that differ between members.
+   ``anemoi-inference run`` does not derive the seed from a member
+   number. It is up to you to choose seeds that differ between members.
 
 GRIB encoding
 ===========================
@@ -128,6 +129,91 @@ forecast) makes the output encode the messages as ensemble messages. You
 may need a suitable :ref:`template <templates>` for this to work with
 your data. Note that just like in the output path, ``number`` needs to be explicitly set.
 
+.. _usage-ensembles-python:
+
+****************************
+ Running members from Python
+****************************
+
+From Python, the runner can run ensemble members itself.
+``Runner.run()`` takes a ``member`` argument, the index of the member to
+run. ``Runner.run_members()`` runs several members together and yields,
+for each output step, the list of the members' states, in the order of
+``members``. Every output state carries its member index under the
+``member`` key.
+
+.. code:: python
+
+   from anemoi.inference.config.run import RunConfiguration
+   from anemoi.inference.runners import create_runner
+
+   config = RunConfiguration.load("config.yaml")  # set `seed` in it
+   runner = create_runner(config)
+   input_states = ...  # one state per dataset, as passed to `run()`
+
+   members = range(10)
+   for states in runner.run_members(input_states=input_states, lead_time=120, members=members):
+       for member, member_states in zip(members, states):
+           ...  # member_states: one state per dataset
+
+The example takes the input states as given: ``anemoi-inference`` has
+no public call that builds them for a date; ``Runner.execute()`` shows
+how the runner does it.
+
+``run_members()`` keeps all the members in memory at the same time. To
+run the members one after the other, call ``run(member=...)`` once per
+member: a member gives the same forecast either way.
+
+Seeding of members
+==================
+
+When a member is given, the runner seeds PyTorch with
+``torch.manual_seed()`` before every model call. The seed is
+``member_seed(seed, date, member, call)``, a hash of:
+
+-  ``seed``, the runner's seed (the :ref:`seed <top-level-seed>`
+   option),
+-  ``date``, the date of the input state,
+-  ``member``, the member index,
+-  ``call``, the index of the model call in the forecast, starting at 0.
+
+A member therefore does not depend on the size of the ensemble, on the
+other members or on the order in which the members are run: member 3
+gives the same forecast alone, with members ``range(10)`` or with
+members ``[5, 3]``.
+
+Members are reproducible only if the ``seed`` option is set. Otherwise
+the runner's seed is chosen at random in every process (see `Default
+behaviour`_), and so are the members.
+
+Only the model call is seeded. Random numbers drawn elsewhere, for
+example in a custom processor, are not.
+
+Without a member (the default), the runner seeds only once, when it is
+created. A run with a member leaves the random number generator in the
+state of its last model call, so a later run without a member on the
+same runner draws different random numbers than it would have otherwise.
+
+With the parallel runner
+========================
+
+Members also work with the :ref:`parallel runner <parallel-inference>`.
+Every rank seeds with the same value before each model call (see
+`Parallel runs`_ for why). The model call involves all the ranks, so
+every rank must make the same calls to ``run()`` or ``run_members()``,
+with the same members in the same order. Also:
+
+-  The parallel runner destroys its process group at the end of
+   ``execute()`` only. When you call ``run()`` or ``run_members()``
+   yourself, destroy it when you are done, with
+   ``torch.distributed.destroy_process_group()``.
+
+-  With a cluster that starts its own processes (``manual``),
+   ``create_runner()`` runs the whole forecast in those processes, as
+   ``anemoi-inference run`` does, and returns an object without
+   ``run()`` or ``run_members()``. Use a cluster whose processes are
+   started by a launcher (Slurm, MPI, torchrun).
+
 **************
  Parallel runs
 **************
@@ -140,7 +226,8 @@ This is done for you: the seed of rank 0 (the one from the configuration
 if it was set, otherwise a random one) is broadcast to all the ranks.
 
 To produce several members with the parallel runner, launch several
-parallel runs with different seeds, as above.
+parallel runs with different seeds, as above, or run the members from
+Python (see :ref:`usage-ensembles-python`).
 
 ****************
  Reproducibility
@@ -161,6 +248,10 @@ more likely when changing, for example:
 -  the precision used to run the model,
 -  the number of GPUs used,
 -  the versions of PyTorch and of the libraries it relies on.
+
+The same holds for members run from Python: a member is reproducible for
+the same seed, number of GPUs and type of GPU, and is not bit-for-bit
+identical across numbers of GPUs, with or without a member.
 
 Small differences are expected to grow with the lead time. To get results
 that are as close as possible between runs, use the same seed, the same
