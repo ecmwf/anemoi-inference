@@ -67,7 +67,7 @@ LOG = logging.getLogger(__name__)
 LOG_ONCE = OnceLogger(LOG)
 
 
-def member_seed(seed: int, init_time: datetime.datetime, member: int = 0, step: int = 0) -> int:
+def member_seed(seed: int, date: datetime.datetime, member: int, call: int) -> int:
     """Seed of one ensemble member's model call.
 
     A 63-bit hash of the four values, so that a member does not depend on the ensemble size, on the other members
@@ -77,19 +77,19 @@ def member_seed(seed: int, init_time: datetime.datetime, member: int = 0, step: 
     ----------
     seed : int
         The runner's seed.
-    init_time : datetime.datetime
+    date : datetime.datetime
         The date of the input state.
-    member : int, optional
-        The member index, by default 0.
-    step : int, optional
-        The index of the model call in the forecast, by default 0.
+    member : int
+        The member index.
+    call : int
+        The index of the model call in the forecast.
 
     Returns
     -------
     int
         The seed to pass to `torch.manual_seed`.
     """
-    key = f"{seed}|{init_time.isoformat()}|{member}|{step}".encode()
+    key = f"{seed}|{date.isoformat()}|{member}|{call}".encode()
     return int.from_bytes(hashlib.blake2b(key, digest_size=8).digest(), "big") >> 1
 
 
