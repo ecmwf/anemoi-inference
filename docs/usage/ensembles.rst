@@ -168,8 +168,9 @@ for each output step, the list of the members' states, in the order of
        for member, member_states in zip(members, states):
            ...  # member_states: one state per dataset
 
-``anemoi-inference`` has no single call that builds the input states for
-a date, so the example builds them from the runner's inputs.
+The example is for a forecaster. ``anemoi-inference`` has no single call
+that builds the input states for a date, so the example builds them from
+the runner's inputs.
 
 ``run_members()`` keeps all the members in memory at the same time. To
 run the members one after the other, call ``run(member=...)`` once per
