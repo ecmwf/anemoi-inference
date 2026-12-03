@@ -144,33 +144,21 @@ for each output step, the list of the members' states, in the order of
 
 .. code:: python
 
-   import datetime
-
    from anemoi.inference.config.run import RunConfiguration
    from anemoi.inference.runners import create_runner
 
    config = RunConfiguration.load("config.yaml")  # set `seed` in it
    runner = create_runner(config)
-
-   # The input states, built from the runner's inputs as
-   # `anemoi-inference run` does
-   date = datetime.datetime(2024, 1, 1)
-   input_states = {}
-   for dataset, metadata in runner.checkpoint.multi_dataset_metadata.items():
-       dates = [date + lag for lag in metadata.lagged]
-       state = runner.prognostics_inputs[dataset].create_input_state(dates=dates)
-       for inputs in (runner.constant_forcings_inputs, runner.dynamic_forcings_inputs):
-           state["fields"].update(inputs[dataset].create_input_state(dates=dates)["fields"])
-       input_states[dataset] = state
+   input_states = ...  # one state per dataset, as passed to `run()`
 
    members = range(10)
    for states in runner.run_members(input_states=input_states, lead_time=120, members=members):
        for member, member_states in zip(members, states):
            ...  # member_states: one state per dataset
 
-The example is for a forecaster. ``anemoi-inference`` has no single call
-that builds the input states for a date, so the example builds them from
-the runner's inputs.
+The example takes the input states as given: ``anemoi-inference`` has
+no public call that builds them for a date; ``Runner.execute()`` shows
+how the runner does it.
 
 ``run_members()`` keeps all the members in memory at the same time. To
 run the members one after the other, call ``run(member=...)`` once per
@@ -205,10 +193,6 @@ Without a member (the default), the runner seeds only once, when it is
 created. A run with a member leaves the random number generator in the
 state of its last model call, so a later run without a member on the
 same runner draws different random numbers than it would have otherwise.
-
-The seeding happens in ``Runner.predict_step()``. A runner that
-overrides ``predict_step()`` must call ``super().predict_step()``,
-otherwise its members are not seeded.
 
 With the parallel runner
 ========================
@@ -266,12 +250,8 @@ more likely when changing, for example:
 -  the versions of PyTorch and of the libraries it relies on.
 
 The same holds for members run from Python: a member is reproducible for
-the same seed, number of GPUs and type of GPU. It is not bit-for-bit
-identical across numbers of GPUs. In one test with an ensemble model run
-in 16-bit mixed precision, a member run on 2 GPUs with the parallel
-runner differed from the same member run on 1 GPU by a root mean square
-of 3e-4 to 5e-4 of each field's standard deviation, and at most by about
-4e-3 of it. Runs without a member differed by the same amount.
+the same seed, number of GPUs and type of GPU, and is not bit-for-bit
+identical across numbers of GPUs, with or without a member.
 
 Small differences are expected to grow with the lead time. To get results
 that are as close as possible between runs, use the same seed, the same
