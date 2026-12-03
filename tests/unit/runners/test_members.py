@@ -20,6 +20,7 @@ from anemoi.inference.inputs.dummy import DummyInput
 from anemoi.inference.runner import Runner
 from anemoi.inference.runner import member_seed
 from anemoi.inference.runners import create_runner
+from anemoi.inference.runners.parallel import ParallelRunnerMixin
 from anemoi.inference.testing import fake_checkpoints
 from anemoi.inference.testing.mock_model import SimpleMockModel
 from anemoi.inference.types import State
@@ -230,3 +231,17 @@ def test_members_temporal_downscaler(monkeypatch: pytest.MonkeyPatch) -> None:
     torch.manual_seed(member_seed(SEED, init, 1, 0))
     expected += [_fields(s) for s in forecast]
     assert _equal(expected, member)
+
+
+def test_parallel_runner_broadcasts_the_member_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rank other than 0 seeds its members with the seed of rank 0."""
+    runner = object.__new__(type("ParallelRunner", (ParallelRunnerMixin, Runner), {}))
+    runner.is_master, runner._seed = False, 1
+
+    def broadcast(seeds: list, **kwargs: Any) -> None:
+        seeds[0] = SEED
+
+    monkeypatch.setattr("torch.distributed.broadcast_object_list", broadcast)
+    with torch.random.fork_rng(devices=[]):
+        runner.seed(None)
+        assert runner._seed == SEED and torch.initial_seed() == SEED
