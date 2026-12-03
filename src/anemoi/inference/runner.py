@@ -144,7 +144,7 @@ class Runner(Context):
         else:
             seed = torch.initial_seed()
         torch.manual_seed(seed)
-        self.seed = seed
+        self._seed = seed
 
         LOG.info(f"Using {self.__class__.__name__} runner, device={self.device}, seed={seed}")
 
@@ -290,10 +290,14 @@ class Runner(Context):
             Otherwise, it will return torch tensors.
         member : int | None, optional
             Index of the ensemble member to run, by default None.
-            If set, the random number generator is seeded before every model call with
-            `member_seed(self.seed, date, member, call)`, `date` being the date of the input state,
-            and every output state carries the index under `member`.
-            Generators of different members can be advanced in any order on one runner.
+            If set, the global random number generator is seeded before every model call with
+            `member_seed(seed, date, member, call)`, `seed` being the runner's seed (the `seed` option) and
+            `date` the date of the input state, and every output state carries the index under `member`.
+            Only the model call is seeded: random numbers drawn elsewhere are not. The seeding happens in
+            `Runner.predict_step`, so a runner overriding it must call `super().predict_step`.
+            A member run leaves the global generator in the state of its last model call, which changes the
+            random numbers of a later run without a member on the same runner.
+            To run several members together, use `run_members`.
 
         Returns
         -------
@@ -312,6 +316,8 @@ class Runner(Context):
             self.reference_date = next(iter(input_states.values()))["date"]
 
         lead_time = to_timedelta(lead_time)
+        if member is not None:
+            date = as_datetime(next(iter(input_states.values()))["date"])
 
         with ProfilingRunner(self.use_profiler):
             with ProfilingLabel("Prepare input tensor", self.use_profiler):
@@ -323,7 +329,6 @@ class Runner(Context):
             try:
                 output = self.forecast(lead_time, input_tensors, input_states)
                 if member is not None:
-                    date = as_datetime(next(iter(input_states.values()))["date"])
                     output = self._member_forecast(output, _Member(member, date))
                 yield from self.prepare_output_state(output, return_numpy)
             except (TypeError, ModuleNotFoundError, AttributeError):
@@ -342,8 +347,9 @@ class Runner(Context):
     ) -> Generator[list[dict[str, State]], None, None]:
         """Run several ensemble members in lockstep.
 
-        Each member is a `run(..., member=member)` of its own, so it gives the same result alone, within any set
-        of members and in any order. Memory grows with the number of members.
+        Each member is a `run(..., member=member)` of its own, seeded before every model call, so its model calls
+        draw the same random numbers alone, within any set of members and in any order. Memory grows with the
+        number of members.
 
         Parameters
         ----------
@@ -365,12 +371,10 @@ class Runner(Context):
             self.run(input_states=input_states, lead_time=lead_time, return_numpy=return_numpy, member=member)
             for member in members
         ]
-        # Each forecast enters inference mode and they leave it out of order: this restores the caller's mode.
+        # Interleaved forecasts leave inference mode out of order
         with torch.inference_mode():
             try:
-                for states in itertools.zip_longest(*forecasts):
-                    if any(state is None for state in states):
-                        raise RuntimeError("Ensemble members ran out of step")
+                for states in zip(*forecasts, strict=True):
                     yield list(states)
             finally:
                 for forecast in forecasts:
@@ -382,13 +386,13 @@ class Runner(Context):
         """Advance `forecast` as `member`, so that `predict_step` seeds for it."""
         try:
             while True:
-                previous, self._member = self._member, member
+                self._member = member
                 try:
                     states = next(forecast)
                 except StopIteration:
                     return
                 finally:
-                    self._member = previous
+                    self._member = None
                 for state in states.values():
                     state["member"] = member.index
                 yield states
@@ -513,7 +517,7 @@ class Runner(Context):
         """
         if self._member is not None:
             member = self._member
-            torch.manual_seed(member_seed(self.seed, member.date, member.index, member.calls))
+            torch.manual_seed(member_seed(self._seed, member.date, member.index, member.calls))
             member.calls += 1
 
         for key, value in self.config.predict_kwargs.items():

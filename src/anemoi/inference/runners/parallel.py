@@ -148,7 +148,7 @@ class ParallelRunnerMixin(Runner):
         else:
             LOG.warning(f"ParallelRunner device `{self.device}` is unchanged")
 
-        self._broadcast_seed(compute_client.process_group)
+        self.seed(compute_client.process_group)
 
         # disable most logging on non-zero ranks
         if not self.is_master and self.verbosity == 0:
@@ -156,7 +156,7 @@ class ParallelRunnerMixin(Runner):
             logging.getLogger().setLevel(logging.WARNING)
             warnings.filterwarnings("ignore")
 
-    def _broadcast_seed(self, comm_group: "torch.distributed.ProcessGroup | None") -> None:
+    def seed(self, comm_group: "torch.distributed.ProcessGroup | None") -> None:
         """Broadcast the initial seed to all processes in the cluster.
         Ensures the same random seed is broadcast to all ranks when the user doesn't manually set the seed.
         Manual seeding is performed earlier in the base `Runner` constructor.
@@ -172,7 +172,7 @@ class ParallelRunnerMixin(Runner):
             seed = seed_list[0]
 
         torch.manual_seed(seed)
-        self.seed = seed
+        self._seed = seed
 
     def predict_step(self, model: Any, input_tensor_torch: "torch.Tensor", **kwargs: Any) -> "torch.Tensor":
         """Performs a prediction step.
