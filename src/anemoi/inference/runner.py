@@ -291,15 +291,8 @@ class Runner(Context):
         member : int | None, optional
             Index of the ensemble member to run, by default None.
             If set, the global random number generator is seeded before every model call with
-            `member_seed(seed, date, member, call)`, `seed` being the runner's seed (the `seed` option) and
-            `date` the date of the input state, and every output state carries the index under `member`.
-            Without the `seed` option the runner's seed differs in every process, so members are reproducible
-            only with `seed` set.
-            Only the model call is seeded: random numbers drawn elsewhere are not. The seeding happens in
-            `Runner.predict_step`, so a runner overriding it must call `super().predict_step`.
-            A member run leaves the global generator in the state of its last model call, which changes the
-            random numbers of a later run without a member on the same runner.
-            To run several members together, use `run_members`.
+            `member_seed(seed, date, member, call)` and every output state carries the index under `member`.
+            A runner overriding `predict_step` must call `super().predict_step`.
 
         Returns
         -------
@@ -318,8 +311,9 @@ class Runner(Context):
             self.reference_date = next(iter(input_states.values()))["date"]
 
         lead_time = to_timedelta(lead_time)
-        if member is not None:
-            date = as_datetime(next(iter(input_states.values()))["date"])
+        ensemble_member = (
+            None if member is None else _Member(member, as_datetime(next(iter(input_states.values()))["date"]))
+        )
 
         with ProfilingRunner(self.use_profiler):
             with ProfilingLabel("Prepare input tensor", self.use_profiler):
@@ -330,8 +324,8 @@ class Runner(Context):
 
             try:
                 output = self.forecast(lead_time, input_tensors, input_states)
-                if member is not None:
-                    output = self._member_forecast(output, _Member(member, date))
+                if ensemble_member is not None:
+                    output = self._member_forecast(output, ensemble_member)
                 yield from self.prepare_output_state(output, return_numpy)
             except (TypeError, ModuleNotFoundError, AttributeError):
                 self.checkpoint.report_error()
@@ -386,20 +380,17 @@ class Runner(Context):
         self, forecast: Generator[dict[str, State], None, None], member: _Member
     ) -> Generator[dict[str, State], None, None]:
         """Advance `forecast` as `member`, so that `predict_step` seeds for it."""
-        try:
-            while True:
-                self._member = member
-                try:
-                    states = next(forecast)
-                except StopIteration:
-                    return
-                finally:
-                    self._member = None
-                for state in states.values():
-                    state["member"] = member.index
-                yield states
-        finally:
-            forecast.close()
+        while True:
+            self._member = member
+            try:
+                states = next(forecast)
+            except StopIteration:
+                return
+            finally:
+                self._member = None
+            for state in states.values():
+                state["member"] = member.index
+            yield states
 
     def prepare_output_state(
         self, output: Generator[dict[str, State], None, None], return_numpy: bool
