@@ -9,6 +9,7 @@
 
 
 import datetime
+import hashlib
 import itertools
 import logging
 import math
@@ -16,6 +17,8 @@ import os
 import sys
 import warnings
 from collections.abc import Generator
+from collections.abc import Iterable
+from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING
 from typing import Any
@@ -25,6 +28,7 @@ from typing import Union
 import numpy as np
 from anemoi.transform.variables import Variable
 from anemoi.utils.config import DotDict
+from anemoi.utils.dates import as_datetime
 from anemoi.utils.dates import frequency_to_timedelta as to_timedelta
 from anemoi.utils.logs import OnceLogger
 from anemoi.utils.timer import Timer
@@ -63,6 +67,41 @@ LOG = logging.getLogger(__name__)
 LOG_ONCE = OnceLogger(LOG)
 
 
+def member_seed(seed: int, init_time: datetime.datetime, member: int = 0, step: int = 0) -> int:
+    """Seed of one ensemble member's model call.
+
+    A 63-bit hash of the four values, so that a member does not depend on the ensemble size, on the other members
+    or on the order in which the members are run.
+
+    Parameters
+    ----------
+    seed : int
+        The runner's seed.
+    init_time : datetime.datetime
+        The date of the input state.
+    member : int, optional
+        The member index, by default 0.
+    step : int, optional
+        The index of the model call in the forecast, by default 0.
+
+    Returns
+    -------
+    int
+        The seed to pass to `torch.manual_seed`.
+    """
+    key = f"{seed}|{init_time.isoformat()}|{member}|{step}".encode()
+    return int.from_bytes(hashlib.blake2b(key, digest_size=8).digest(), "big") >> 1
+
+
+@dataclass
+class _Member:
+    """The ensemble member a forecast is running, and how many model calls it has made."""
+
+    index: int
+    date: datetime.datetime
+    calls: int = 0
+
+
 class RunnerClasses(BaseModel):
     """Configurable class types used by the Runner.
     Child runners can override these with different classes.
@@ -79,6 +118,8 @@ class Runner(Context):
     """A runner is responsible for running a model.
     This class provides the default forecaster implementation with rollout.
     """
+
+    _member: _Member | None = None
 
     def __init__(self, config: RunConfiguration, *, classes: RunnerClasses | None = None) -> None:
         self._device = config.device
@@ -103,6 +144,7 @@ class Runner(Context):
         else:
             seed = torch.initial_seed()
         torch.manual_seed(seed)
+        self.seed = seed
 
         LOG.info(f"Using {self.__class__.__name__} runner, device={self.device}, seed={seed}")
 
@@ -228,7 +270,12 @@ class Runner(Context):
         self._device = value
 
     def run(
-        self, *, input_states: dict[str, State], lead_time: str | int | datetime.timedelta, return_numpy: bool = True
+        self,
+        *,
+        input_states: dict[str, State],
+        lead_time: str | int | datetime.timedelta,
+        return_numpy: bool = True,
+        member: int | None = None,
     ) -> Generator[dict[str, State], None, None]:
         """Run the model.
 
@@ -241,6 +288,12 @@ class Runner(Context):
         return_numpy : bool, optional
             Whether to return the output state fields as numpy arrays, by default True.
             Otherwise, it will return torch tensors.
+        member : int | None, optional
+            Index of the ensemble member to run, by default None.
+            If set, the random number generator is seeded before every model call with
+            `member_seed(self.seed, date, member, call)`, `date` being the date of the input state,
+            and every output state carries the index under `member`.
+            Generators of different members can be advanced in any order on one runner.
 
         Returns
         -------
@@ -268,14 +321,79 @@ class Runner(Context):
                 }
 
             try:
-                yield from self.prepare_output_state(
-                    self.forecast(lead_time, input_tensors, input_states), return_numpy
-                )
+                output = self.forecast(lead_time, input_tensors, input_states)
+                if member is not None:
+                    date = as_datetime(next(iter(input_states.values()))["date"])
+                    output = self._member_forecast(output, _Member(member, date))
+                yield from self.prepare_output_state(output, return_numpy)
             except (TypeError, ModuleNotFoundError, AttributeError):
                 self.checkpoint.report_error()
                 raise
             finally:
                 self.complete_forecast_hook()
+
+    def run_members(
+        self,
+        *,
+        input_states: dict[str, State],
+        lead_time: str | int | datetime.timedelta,
+        members: Iterable[int],
+        return_numpy: bool = True,
+    ) -> Generator[list[dict[str, State]], None, None]:
+        """Run several ensemble members in lockstep.
+
+        Each member is a `run(..., member=member)` of its own, so it gives the same result alone, within any set
+        of members and in any order. Memory grows with the number of members.
+
+        Parameters
+        ----------
+        input_states : dict[str, State]
+            The input states for each dataset, shared by all members.
+        lead_time : Union[str, int, datetime.timedelta]
+            The lead time.
+        members : Iterable[int]
+            The indices of the members to run.
+        return_numpy : bool, optional
+            Whether to return the output state fields as numpy arrays, by default True.
+
+        Yields
+        ------
+        list[dict[str, State]]
+            For each output step, the states of every member, in the order of `members`.
+        """
+        forecasts = [
+            self.run(input_states=input_states, lead_time=lead_time, return_numpy=return_numpy, member=member)
+            for member in members
+        ]
+        # Each forecast enters inference mode and they leave it out of order: this restores the caller's mode.
+        with torch.inference_mode():
+            try:
+                for states in itertools.zip_longest(*forecasts):
+                    if any(state is None for state in states):
+                        raise RuntimeError("Ensemble members ran out of step")
+                    yield list(states)
+            finally:
+                for forecast in forecasts:
+                    forecast.close()
+
+    def _member_forecast(
+        self, forecast: Generator[dict[str, State], None, None], member: _Member
+    ) -> Generator[dict[str, State], None, None]:
+        """Advance `forecast` as `member`, so that `predict_step` seeds for it."""
+        try:
+            while True:
+                previous, self._member = self._member, member
+                try:
+                    states = next(forecast)
+                except StopIteration:
+                    return
+                finally:
+                    self._member = previous
+                for state in states.values():
+                    state["member"] = member.index
+                yield states
+        finally:
+            forecast.close()
 
     def prepare_output_state(
         self, output: Generator[dict[str, State], None, None], return_numpy: bool
@@ -393,6 +511,11 @@ class Runner(Context):
         dict[str, torch.Tensor]
             The predicted step for each dataset.
         """
+        if self._member is not None:
+            member = self._member
+            torch.manual_seed(member_seed(self.seed, member.date, member.index, member.calls))
+            member.calls += 1
+
         for key, value in self.config.predict_kwargs.items():
             if key in kwargs:
                 warnings.warn(
