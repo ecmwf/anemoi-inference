@@ -45,6 +45,38 @@ or
            arg2: value2
 
 
+deaccumulate
+============
+
+Turns accumulations from the start of a forecast (such as the ``tp`` or
+``ssrd`` of an IFS forecast, whose step 0 is zero) into accumulations
+over a period, as the model was trained on. The field valid at ``T`` is
+replaced by ``field(T) - field(T - period)``, both taken from the same
+forecast run, and keeps the metadata of the field at ``T``. Negative
+differences, which come from the precision of the data, are set to zero
+for ``tp``, ``sf``, ``ssrd`` and ``strd``.
+
+It is meant for inputs that retrieve a forecast (``mars`` or ``fdb`` with
+``type: fc``, see :ref:`inputs`): it requests the fields at ``T - period``
+as well, from the run that the input chooses for the whole window. The
+other variables are not changed.
+
+.. code:: yaml
+
+   pre_processors:
+     - deaccumulate
+
+The accumulated variables default to the accumulations of the checkpoint,
+and the period to the model time step. Both can be set:
+
+.. code:: yaml
+
+   pre_processors:
+     - deaccumulate:
+         params: [tp, ssrd]
+         period: 6h
+         clip_negative: [tp]
+
 extract_slice & extract_mask
 ==============================
 Extracts a subset of points using a slice or a boolean mask.

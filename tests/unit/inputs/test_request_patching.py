@@ -346,7 +346,7 @@ def hours(n: int) -> timedelta:
 
 
 def window_request(start: datetime, end: datetime, **extra) -> dict:
-    """A request for the two endpoints of a window, as a pre-processor that needs a window makes it."""
+    """A request for the two endpoints of a window, as a de-accumulating pre-processor makes it."""
     return {
         "date": sorted({d.strftime("%Y-%m-%d") for d in (start, end)}),
         "time": sorted({d.strftime("%H%M") for d in (start, end)}),

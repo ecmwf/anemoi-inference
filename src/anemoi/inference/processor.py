@@ -6,7 +6,9 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 #
-from abc import ABC, abstractmethod
+from abc import ABC
+from abc import abstractmethod
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from anemoi.inference.metadata import Metadata
@@ -91,3 +93,18 @@ class Processor(ABC):
             The patched data requests.
         """
         return [self.patch_data_request(data_request)]
+
+    def extra_valid_dates(self, dates: list[datetime]) -> list[datetime]:
+        """Return the valid dates, besides ``dates``, whose fields the processor needs.
+
+        Parameters
+        ----------
+        dates : list[datetime]
+            The requested valid dates.
+
+        Returns
+        -------
+        list[datetime]
+            The extra valid dates, none by default.
+        """
+        return []
