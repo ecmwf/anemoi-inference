@@ -58,7 +58,7 @@ def checkpoint_to_requests(
     use_grib_paramid: bool = False,
     dont_fail_for_missing_paramid: bool = False,
     extra: list[str] | None = None,
-    patch_request: Callable[[DataRequest], DataRequest] | None = None,
+    patch_request: Callable[[DataRequest], DataRequest | list[DataRequest]] | None = None,
     use_scda: bool = False,
     include: list[str] | None = None,
     exclude: list[str] | None = None,
@@ -85,8 +85,8 @@ def checkpoint_to_requests(
         Whether to ignore missing parameter IDs.
     extra : list of str, optional
         Additional request values.
-    patch_request : Callable[[DataRequest], DataRequest], optional
-        Function to patch the data request.
+    patch_request : Callable[[DataRequest], DataRequest | list[DataRequest]], optional
+        Function to patch the data request, returning a list of requests.
     use_scda : bool, optional
         Whether to use SCDA stream for 6/18 input time.
     include : Optional[List[str]]

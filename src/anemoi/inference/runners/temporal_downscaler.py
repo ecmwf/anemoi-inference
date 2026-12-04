@@ -22,6 +22,7 @@ from anemoi.inference.metadata import Metadata
 from anemoi.inference.profiler import ProfilingLabel
 from anemoi.inference.runner import Runner
 from anemoi.inference.runner import RunnerClasses
+from anemoi.inference.types import DataRequest
 from anemoi.inference.types import FloatArray
 from anemoi.inference.types import State
 
@@ -105,21 +106,21 @@ class TemporalDownscalerMultiOutRunner(Runner):
                 "`fill_timeline_with_input` is set to True, but the model is predicting the left boundary, so this configuration has no effect."
             )
 
-    def patch_data_request(self, request: dict, dataset_name: str) -> dict:
+    def patch_data_request(self, request: DataRequest, dataset_name: str) -> list[DataRequest]:
         """Set sensible defaults when this runner is used with the `retrieve` command."""
-        req = request.copy()
+        requests = super().patch_data_request(request.copy(), dataset_name)
 
-        req = super().patch_data_request(req, dataset_name)
+        for req in requests:
+            # by default the `time` will be two initialisation times, e.g. 0000 and 0600
+            # instead, we want one initialisation time and use `step` to get the input forecast based on the lead time.
+            if self.reference_date is not None:
+                req["date"] = f"{self.reference_date.strftime('%Y-%m-%d')}"
+                req["time"] = f"{self.reference_date.hour * 100:04d}"
+            step_hours = int(self.temporal_downscaling_window.total_seconds() // 3600)
+            lead_time_hours = int(self.lead_time.total_seconds() // 3600)
+            req["step"] = list(range(0, lead_time_hours + step_hours, step_hours))
 
-        # by default the `time` will be two initialisation times, e.g. 0000 and 0600
-        # instead, we want one initialisation time and use `step` to get the input forecast based on the lead time.
-        if self.reference_date is not None:
-            req["date"] = f"{self.reference_date.strftime('%Y-%m-%d')}"
-            req["time"] = f"{self.reference_date.hour * 100:04d}"
-        step_hours = int(self.temporal_downscaling_window.total_seconds() // 3600)
-        lead_time_hours = int(self.lead_time.total_seconds() // 3600)
-        req["step"] = list(range(0, lead_time_hours + step_hours, step_hours))
-        return req
+        return requests
 
     def execute(self) -> None:
         """Execute the temporal downscaler runner with support for multiple temporal downscaling periods."""
