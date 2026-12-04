@@ -17,7 +17,6 @@ from collections.abc import Callable
 from collections.abc import Generator
 from enum import Enum
 from functools import cache
-from time import monotonic
 from typing import Any
 from typing import Literal
 from typing import get_args
@@ -34,6 +33,9 @@ from . import output_registry
 
 LOG = logging.getLogger(__name__)
 
+CHUNK_STRATEGIES = Literal["by_worker", "by_metadata", "by_size"]
+VALID_CHUNK_STRATEGIES = get_args(CHUNK_STRATEGIES)
+
 
 # ── helpers ─────────────────────────────────────────────────────────────
 def _detach_tensors(obj: Any) -> Any:
@@ -42,13 +44,21 @@ def _detach_tensors(obj: Any) -> Any:
     This prevents "Cannot re-initialize CUDA in forked subprocess" errors
     when pickling state dicts for the multiprocessing queue.
     """
+    import numpy as np
+
+    # mp.Queue.put() pickles in a background thread *after* it returns, so any array still
+    # referenced by the caller (e.g. the in-place accumulators of `Accumulate`) may be modified
+    # before it is pickled. Always send a private snapshot.
+    if isinstance(obj, np.ndarray):
+        return obj.copy()
+
     try:
         import torch
     except ImportError:
         return obj
 
     if isinstance(obj, torch.Tensor):
-        return obj.detach().cpu().numpy()
+        return obj.detach().cpu().numpy().copy()
     if isinstance(obj, dict):
         return {k: _detach_tensors(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
@@ -175,10 +185,6 @@ def _restore_grib_templates(state: State) -> State:
     return state
 
 
-CHUNK_STRATEGIES = Literal["by_worker", "by_metadata", "by_size"]
-VALID_CHUNK_STRATEGIES = get_args(CHUNK_STRATEGIES)
-
-
 class Chunker:
     """Chunking strategies for dividing the state into smaller parts for parallel outputting."""
 
@@ -194,14 +200,19 @@ class Chunker:
         self.num_writers = num_writers
 
     @cache
-    def _grouped_fields_by_metadata(self, keys: tuple[str], max_groups: int = -1) -> list[str]:
+    def _grouped_fields_by_metadata(
+        self, field_names: tuple[str, ...], keys: tuple[str, ...], max_groups: int = -1
+    ) -> list[list[str]]:
+        """Group the given field names by their metadata values for ``keys``."""
         grouped_fields = {}
-        for field_name, meta in self.typed_variables.items():
+        for field_name in field_names:
+            meta = self.typed_variables.get(field_name)
             key_tuple = tuple(getattr(meta, key, None) for key in keys)
             grouped_fields.setdefault(key_tuple, []).append(field_name)
         if len(grouped_fields) == 1:
             LOG.warning(
-                "All fields have the same metadata for keys %s. Consider using different keys for chunking.", keys
+                "All fields have the same metadata for keys %s. Consider using different keys for chunking.",
+                keys,
             )
         else:
             LOG.info(
@@ -228,17 +239,25 @@ class Chunker:
 
         def chunker(state: State) -> Generator[State, None, None]:
             fields = state["fields"]
-            grouped_fields = self._grouped_fields_by_metadata(tuple(keys), max_groups=max_groups)
+            grouped_fields = self._grouped_fields_by_metadata(tuple(fields.keys()), tuple(keys), max_groups=max_groups)
 
             for group_keys in grouped_fields:
+                chunk_fields = {k: fields[k] for k in group_keys if k in fields}
+                if not chunk_fields:
+                    # never yield an empty chunk
+                    continue
                 chunk = state.copy()
-                chunk["fields"] = {k: fields[k] for k in group_keys if k in fields}
+                chunk["fields"] = chunk_fields
                 yield chunk
 
         return chunker
 
     def by_size(self, fields_per_chunk: int) -> Callable[[State], Generator[State, None, None]]:
         """Chunk the state into smaller parts, each containing a specified number of fields."""
+        if not isinstance(fields_per_chunk, int) or isinstance(fields_per_chunk, bool):
+            raise TypeError("fields_per_chunk must be an integer.")
+        if fields_per_chunk <= 0:
+            raise ValueError("fields_per_chunk must be a positive integer.")
 
         def chunker(state: State) -> Generator[State, None, None]:
             fields = state["fields"]
@@ -271,6 +290,43 @@ class Chunker:
                 yield chunk
 
         return chunker
+
+    def from_config(
+        self, chunk_strategy: CHUNK_STRATEGIES | dict[CHUNK_STRATEGIES, dict[str, Any]]
+    ) -> Callable[[State], Generator[State, None, None]]:
+        """Build a chunking function from a ``chunk_strategy`` configuration.
+
+        Parameters
+        ----------
+        chunk_strategy : CHUNK_STRATEGIES | dict[CHUNK_STRATEGIES, dict[str, Any]]
+            Either a strategy name (one of ``VALID_CHUNK_STRATEGIES``) or a
+            dictionary with a single key being the strategy name and the value
+            being a dictionary of keyword arguments for that strategy.
+
+        Returns
+        -------
+        Callable[[State], Generator[State, None, None]]
+            The chunking function that splits a state into chunks.
+        """
+        if not isinstance(chunk_strategy, (str, dict)):
+            raise ValueError("chunk_strategy must be a string or a dictionary")
+        if isinstance(chunk_strategy, dict) and len(chunk_strategy) != 1:
+            raise ValueError("chunk_strategy dictionary must have exactly one key")
+
+        if isinstance(chunk_strategy, str):
+            name, init_kwargs = chunk_strategy, {}
+        else:
+            name, init_kwargs = next(iter(chunk_strategy.items()))
+
+        match name:
+            case "by_size":
+                return self.by_size(**init_kwargs)
+            case "by_metadata":
+                return self.by_metadata(**init_kwargs)
+            case "by_worker":
+                return self.by_worker(**init_kwargs)
+            case _:
+                raise ValueError(f"Invalid chunk_strategy: {name}. Must be one of {VALID_CHUNK_STRATEGIES}")
 
 
 class MessageType(str, Enum):
@@ -316,6 +372,7 @@ class ParallelOutput(Output):
         *,
         output: Output | Any | None = None,
         num_writers: int = 1,
+        worker_timeout: int = 300,
         chunk_strategy: CHUNK_STRATEGIES | dict[CHUNK_STRATEGIES, dict[str, Any]] = "by_worker",
         dispatch_variables: list[str] | None = None,
         **kwargs: Any,
@@ -331,16 +388,21 @@ class ParallelOutput(Output):
         output : Output | Any | None
             The inner output (or its config dict) that will be forked into
             writer processes.
-        num_writers : int
+        num_writers: int = 1,
             Number of writer processes to spawn.
             Must be >= 1.
             Defaults to 1 (single output file, asynchronous writes).
+        worker_timeout: int = 300,
+            Timeout in seconds for a worker to exit, set to -1 to allow indefinite waiting.
+            Must be >= -1.
+            Defaults to 300 seconds.
         chunk_strategy : CHUNK_STRATEGIES | dict[CHUNK_STRATEGIES, dict[str, Any]], default="by_worker"
             The strategy for chunking the output among writer processes.
             Can be a string (one of "by_size", "by_metadata", "by_worker") or a dictionary
             with a single key being the strategy name and the value being a dictionary of
             keyword arguments for that strategy.
-            - `by_worker`, no additional arguments are needed.
+            - `by_worker` (default), splits the fields into exactly `num_writers` contiguous
+                chunks of roughly equal size, one per writer. No additional arguments are needed.
             - `by_size`, requires an additional argument `fields_per_chunk` specifying the number of fields per chunk.
             - `by_metadata`, requires an additional argument `keys` specifying a list of metadata keys to keep in a chunk.
         dispatch_variables : list[str] | None
@@ -356,6 +418,10 @@ class ParallelOutput(Output):
         self.num_writers = int(num_writers)
         if self.num_writers < 1:
             raise ValueError("num_writers must be at least 1")
+
+        self.worker_timeout = int(worker_timeout)
+        if self.worker_timeout < -1:
+            raise ValueError("worker_timeout must be >= -1")
 
         # store the output config for printing and for creating outputs in the writer processes.
         self.kwargs = {}
@@ -380,30 +446,7 @@ class ParallelOutput(Output):
         self._grib_templates_bytes_cache_value: dict[str, bytes] | None = None
 
         # Chunking strategy for dividing work among writer processes.
-        if not isinstance(chunk_strategy, (str, dict)):
-            raise ValueError("chunk_strategy must be a string or a dictionary")
-        if isinstance(chunk_strategy, dict) and len(chunk_strategy) != 1:
-            raise ValueError("chunk_strategy dictionary must have exactly one key")
-
-        chunk_strategy_name = chunk_strategy if isinstance(chunk_strategy, str) else next(iter(chunk_strategy.keys()))
-        chunk_strategy_init = next(iter(chunk_strategy.values())) if isinstance(chunk_strategy, dict) else {}
-        chunker = Chunker(self.metadata.typed_variables, self.num_writers)
-
-        match chunk_strategy_name:
-            case "by_size":
-                assert isinstance(chunk_strategy, dict)
-                chunking_func = chunker.by_size(**chunk_strategy_init)
-            case "by_metadata":
-                assert isinstance(chunk_strategy, dict)
-                chunking_func = chunker.by_metadata(**chunk_strategy_init)
-            case "by_worker":
-                chunking_func = chunker.by_worker()
-            case _:
-                raise ValueError(
-                    f"Invalid chunk_strategy: {chunk_strategy_name}. Must be one of {VALID_CHUNK_STRATEGIES}"
-                )
-
-        self.chunking_func = chunking_func
+        self.chunking_func = Chunker(self.typed_variables, self.num_writers).from_config(chunk_strategy)
 
     def open(self, state: State) -> None:
         """Spawn the writer processes during open() instead of __init__() to ensure they have access to the full context.
@@ -449,6 +492,22 @@ class ParallelOutput(Output):
 
         grib_templates_bytes = self._get_or_serialise_grib_templates(state)
 
+        if message == MessageType.OPEN:
+            # Merge all chunked states per worker to create an initial OPEN message for each writer with the combined state.
+            merged_states = {}
+            for i, chunk in enumerate(self.chunking_func(state)):
+                worker_id = i % self.num_writers
+                if worker_id not in merged_states:
+                    merged_states[worker_id] = chunk
+                else:
+                    merged_states[worker_id]["fields"].update(chunk["fields"])
+
+            for worker_id, merged_state in merged_states.items():
+                if merged_state is not None:
+                    self._check_writer_alive(worker_id)
+                    self._queues[worker_id].put((_sanitise_state(merged_state, grib_templates_bytes), message))
+            return
+
         for i, chunk in enumerate(self.chunking_func(state)):
             worker_id = i % self.num_writers
             self._check_writer_alive(worker_id)
@@ -481,7 +540,7 @@ class ParallelOutput(Output):
     def close(self) -> None:
         """Terminate writer processes, then close the wrapped output."""
         if self._writers_running:
-            self._terminate_all_writers()
+            self._terminate_all_writers(self.worker_timeout)
 
     def __repr__(self) -> str:
         return f"ParallelOutput(num_writers={self.num_writers}, output={self.output_config})"
@@ -574,7 +633,7 @@ class ParallelOutput(Output):
 
         LOG.info("Writer %d shutting down", writer_id)
 
-    def _terminate_all_writers(self, timeout_s=10) -> None:
+    def _terminate_all_writers(self, timeout_s: int) -> None:
         """Gracefully shut down all writer processes.
 
         Sends a TERMINATE sentinel to each writer queue. Writers consume all
@@ -598,22 +657,21 @@ class ParallelOutput(Output):
 
         LOG.info("ParallelOutput: waiting for writers to finish and exit...")
 
-        forcibly_teminated = False
-        deadline = monotonic() + timeout_s
+        forcibly_terminated = False
         for i, process in enumerate(self._processes):
-            process.join(timeout=max(0, deadline - monotonic()))
+            if process.is_alive():
+                process.join(timeout_s if timeout_s >= 0 else None)
             if process.is_alive():
                 LOG.warning(
-                    "Writer %d did not exit within timeout, forcefully terminating - Data yet be written will be lost",
+                    "🚨 Writer %d did not exit within timeout, forcefully terminating - Data yet to be written will be lost, and files may be truncated",
                     i,
                 )
                 process.terminate()
                 process.join()
-                forcibly_teminated = True
+                forcibly_terminated = True
 
         LOG.info("ParallelOutput: all writers terminated.")
-        if forcibly_teminated:
+        if forcibly_terminated:
             raise RuntimeError(
-                "One or more writers were forcefully terminated after exceeding the shutdown timeout of %s. This can result in forecast data loss. Please check the logs for more details. Consider increasing the number of writer processes to avoid this.",
-                timeout_s,
+                f"🚨 One or more writers were forcefully terminated after exceeding the shutdown timeout of {timeout_s}. This can result in forecast data loss. Please check the logs for more details. Consider changing the number of writer processes to avoid this, or increasing the timeout if contention is the issue."
             )

@@ -11,6 +11,7 @@
 import logging
 from collections import defaultdict
 from collections.abc import Iterable
+from typing import Any
 
 import numpy as np
 
@@ -19,6 +20,8 @@ from anemoi.inference.input import Input
 from anemoi.inference.inputs import create_input
 from anemoi.inference.inputs import input_registry
 from anemoi.inference.metadata import Metadata
+from anemoi.inference.post_processors.earthkit_state import unwrap_state
+from anemoi.inference.post_processors.earthkit_state import wrap_state
 from anemoi.inference.types import Date
 from anemoi.inference.types import State
 
@@ -44,7 +47,7 @@ def _mask_and_combine_states(
     mask : np.ndarray
         The mask to apply to new_state.
     fields: Iterable[str]
-        The fields to combine in the states
+        The fields to combine in the states.
 
     Returns
     -------
@@ -97,6 +100,17 @@ def _extract_and_add_private_attributes(
     return private_attributes
 
 
+class BlockedContext:
+    def __init__(self, context: "Context", blocked_attributes: set[str]):
+        self.context = context
+        self.blocked_attributes = blocked_attributes
+
+    def __getattr__(self, name: str) -> Any:
+        if name in self.blocked_attributes:
+            raise AttributeError(f"Access to attribute '{name}' is blocked.")
+        return getattr(self.context, name)
+
+
 @input_registry.register("cutout")
 class Cutout(Input):
     """Combines one or more LAMs into a global source using cutouts."""
@@ -125,7 +139,7 @@ class Cutout(Input):
                 "Cutout input has changed to set the sub-inputs as a list, if using the config, prefix each input with `-` to update."
             )
 
-        super().__init__(context, metadata, pre_processors=None, **kwargs)
+        super().__init__(context, metadata, **kwargs)
 
         if not sources:
             sources = []
@@ -133,6 +147,11 @@ class Cutout(Input):
 
         self.sources: dict[str, Input] = {}
         self.masks: dict[str, np.ndarray | slice] = {}
+
+        input_context = BlockedContext(context, blocked_attributes={"pre_processors"})
+        # Inputs look back at the context to apply it's pre-processors,
+        # rather than the runner doing it. If they were to do so, the processors would be applied twice
+        # TODO: Fix that interaction and remove this blocked context
 
         for inp in sources:
             if not isinstance(inp, dict) or len(inp) != 1:
@@ -146,7 +165,11 @@ class Cutout(Input):
                 mask = cfg.pop("mask", f"{src}/cutout_mask")
 
             self.sources[src] = create_input(
-                context, cfg, self.metadata, variables=self.variables, purpose=self.purpose
+                input_context,
+                cfg,
+                self.metadata,
+                variables=self.variables,
+                purpose=self.purpose,  # type: ignore[reportArgumentType]
             )
 
             if isinstance(mask, str):
@@ -158,13 +181,44 @@ class Cutout(Input):
         """Return a string representation of the Cutout object."""
         return f"Cutout({self.sources})"
 
-    def create_input_state(self, *, date: Date | None, **kwargs) -> State:
+    def pre_process(self, x: State) -> State:
+        """Pre-process the input state after it has been combined from the sources.
+
+        Exists as an override to the `pre_process` method of the parent `Input` class,
+        as this class operates on the state objects aggregated from multiple sources,
+        which need to be wrapped and unwrapped appropriately to maintain the structure expected by the parent class.
+
+        In order for coordinates to be correct, this must be called after the state has been combined from the sources.
+
+        Parameters
+        ----------
+        x : State
+            The input state to be pre-processed.
+
+        Returns
+        -------
+        State
+            The pre-processed input state.
+        """
+
+        field_state = x.copy()
+        field_state["fields"] = wrap_state(field_state, self.metadata.typed_variables)
+
+        processed_state = super().pre_process(field_state)
+
+        processed_state["fields"] = unwrap_state(
+            processed_state["fields"], processed_state, namer=self.metadata.default_namer(), flatten=False
+        )["fields"]
+
+        return processed_state
+
+    def create_input_state(self, *, dates: list[Date], **kwargs) -> State:
         """Create the input state for the given date.
 
         Parameters
         ----------
-        date : Optional[Date]
-            The date for which to create the input state.
+        dates : list[Date]
+            The dates for which to create the input state.
         **kwargs : dict
             Additional keyword arguments for the source input state creation.
 
@@ -182,13 +236,23 @@ class Cutout(Input):
         combined_state = {}
 
         for i, source in enumerate(self.sources.keys()):
-
             source_mask = self.masks[source]
 
-            try:
-                latitudes, longitudes = self.sources[source]._fieldlist[0].grid_points()
-            except Exception as e:
-                LOG.warning("Failed to get coordinates from source %s: %s", source, e)
+            source_state = self.sources[source].create_input_state(dates=dates, **kwargs)
+
+            field_shape = next(iter(source_state["fields"].values())).shape[-1]
+
+            # In the case of a mismatch between latitudes and field points, attempt to load coordinates from supporting arrays
+            # Detect if the number of latitudes does not match the number of field points
+            # This can occur when `ekd.py` fails over to read the coords from the metadata, which at times is wrong,
+            # so we attempt to load the correct coordinates from the supporting arrays.
+            if "latitudes" not in source_state or source_state["latitudes"].shape[-1] != field_shape:
+                LOG.warning(
+                    "Mismatch between latitudes and field points for source %s: %s vs %s",
+                    source,
+                    source_state["latitudes"].shape[-1] if "latitudes" in source_state else None,
+                    field_shape,
+                )
                 LOG.warning(
                     "Loading coordinates from supporting arrays  %s and %s",
                     f"source{i}/latitudes",
@@ -197,18 +261,16 @@ class Cutout(Input):
                 latitudes = self.metadata.load_supporting_array(f"source{i}/latitudes")
                 longitudes = self.metadata.load_supporting_array(f"source{i}/longitudes")
 
+                source_state["latitudes"] = latitudes
+                source_state["longitudes"] = longitudes
+
                 # this fallback for getting coordinates is index-based and therefore sensitive to
                 # the order of the sources in the configuration
-                if isinstance(source_mask, np.ndarray):
-                    assert source_mask.shape == latitudes.shape, (
-                        "Expected source mask shape to match coordinates shape. "
-                        f"Got mask of shape {source_mask.shape} and latitudes of shape {latitudes.shape}. "
-                        "Check that the cutout sources are in the correct order."
-                    )
-
-            source_state = self.sources[source].create_input_state(
-                date=date, latitudes=latitudes, longitudes=longitudes, **kwargs
-            )
+                assert field_shape == latitudes.shape[-1], (
+                    "Expected source mask shape to match coordinates shape. "
+                    f"Got mask of shape {field_shape} and latitudes of shape {latitudes.shape[-1]}. "
+                    "Check that the cutout sources are in the correct order."
+                )
 
             # Create the mask front padded with zeros
             # to match the length of the combined state
@@ -242,6 +304,7 @@ class Cutout(Input):
             mask = _mask_private_attributes[sub_mask]
             _mask_private_attributes[sub_mask] = np.pad(mask, (0, total_length - len(mask)), constant_values=False)
 
+        combined_state = self.pre_process(combined_state)
         _private_attributes["_mask"] = _mask_private_attributes
 
         combined_state.update(_private_attributes)
@@ -275,6 +338,8 @@ class Cutout(Input):
             combined_fields = _mask_and_combine_states(combined_fields, source_state, source_mask, source_state.keys())
 
         current_state["fields"] |= combined_fields
+        current_state = self.pre_process(current_state)
+
         current_state["_input"] = self
 
         return current_state

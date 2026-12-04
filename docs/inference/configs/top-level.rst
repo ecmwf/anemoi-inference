@@ -26,20 +26,28 @@ config.
          repo_id: "ecmwf/aifs-single"
          filename: "aifs_single_v0.2.1.ckpt"
 
+.. _top-level-runner:
+
 runner:
 =======
 
 The ``runner`` option selects the inference runner. The default is
-``default``.
+``auto``.
 
 .. code:: yaml
 
-   runner: default
+   runner: auto
 
 Available runners:
 
-default
--------
+auto
+----
+
+Automatically selects the runner from the ``task`` entry in the
+checkpoint metadata. This is the default runner.
+
+forecaster
+----------
 
 Runs the checkpoint model as-is. This is the standard runner for
 production forecasts.
@@ -47,9 +55,9 @@ production forecasts.
 no-model
 --------
 
-Replaces the checkpoint model with a dummy that returns all-ones. This
+Replaces the checkpoint model with a dummy, which can be configured to use all-ones, no-modification, or hash-update data predict steps. This
 is intended for testing pipelines (processors, inputs, outputs) without
-running a real model.
+running a real model. It defaults to all-ones.
 
 external-graph
 --------------
@@ -63,6 +71,11 @@ parallel
 Distributes the model across multiple devices. See
 :ref:`parallel-inference` for full documentation.
 
+temporal-downscaler
+-------------------
+
+Runs a specific trained temporal downscaler model.
+
 device:
 =======
 
@@ -74,6 +87,69 @@ precision:
 
 The ``precision`` option specifies the precision to use for inference.
 The default is taken from the checkpoint.
+
+.. _top-level-seed:
+
+seed:
+=====
+
+The ``seed`` option is an integer passed to ``torch.manual_seed()``
+before the model is run. It only has an effect on models that use random
+numbers, such as ensemble models. If it is not set, a random seed is
+used, which is different for each run. In both cases the seed that is
+used is written to the log.
+
+.. code:: yaml
+
+   seed: 42
+
+It can also be set on the command line:
+
+.. code:: bash
+
+   anemoi-inference run config.yaml seed=42
+
+See :ref:`usage-ensembles` for more details, including how to produce
+several ensemble members.
+
+.. _top-level-deterministic:
+
+deterministic:
+==============
+
+The ``deterministic`` option is a boolean. The default is ``false``. Set
+it to ``true`` to get the same output from each run with the same input.
+
+This option does these steps:
+
+- It sets ``torch.use_deterministic_algorithms(True)``.
+- It sets ``CUBLAS_WORKSPACE_CONFIG`` to ``:16:8``.
+- It stops cuDNN benchmarking.
+- It sets the seed of torch and numpy. If the ``seed`` option is not
+  set, the seed is 42.
+
+.. code:: yaml
+
+   deterministic: true
+
+It can also be set on the command line:
+
+.. code:: bash
+
+   anemoi-inference run config.yaml deterministic=true
+
+Note that there are some sources of non-determinism which this setting
+can not control (e.g. 'pyg' backend for GraphTransformer on GPU,
+sparse.mm). In that way, this option only enables determinism, it
+does not guarentee it.
+
+Deterministic algorithms can be slower than the default algorithms.
+Some operations do not have a deterministic version. These operations
+cause an error in deterministic mode. Some operations silently run
+in a non-deterministic manner (e.g. sparse.mm for pytorch <= 2.14).
+Therefore you should test the output of your model by running
+twice with 'deterministic=true' and checking that the results are
+bit-identical.
 
 date:
 =====

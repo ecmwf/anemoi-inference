@@ -41,3 +41,57 @@ w_100 = Variable.from_dict(
         }
     },
 )
+
+z_renamed = Variable.from_dict(
+    "z",
+    {
+        "mars": {
+            "param": "FIS",
+            "levtype": "sfc",
+        }
+    },
+)
+
+z_100_renamed = Variable.from_dict(
+    "z_100",
+    {
+        "mars": {
+            "param": "FI",
+            "levtype": "pl",
+            "levelist": 100,
+        }
+    },
+)
+
+two_t = Variable.from_dict(
+    "2t",
+    {
+        "mars": {
+            "param": "2t",
+            "levtype": "sfc",
+        }
+    },
+)
+
+cp = Variable.from_dict(
+    "cp",
+    {
+        "mars": {
+            "param": "cp",
+            "levtype": "sfc",
+        },
+        "process": "accumulation",
+        "period": [0, 6],
+    },
+)
+
+z_500 = Variable.from_dict(
+    "z_500",
+    {
+        "mars": {
+            "param": "z",
+            "levtype": "pl",
+            "levelist": 500,
+        }
+    },
+)

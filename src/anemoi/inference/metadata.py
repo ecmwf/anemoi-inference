@@ -602,9 +602,18 @@ class Metadata(LegacyMixin):
         assert len(args) == 0, args
         assert len(kwargs) == 0, kwargs
 
+        param_levelist_to_name: dict[tuple[Any, Any], str] = {}
+        ambiguous_keys: set[tuple[Any, Any]] = set()
+        for name, variable in self.typed_variables.items():
+            key = (variable.param, variable.level)
+            if key in param_levelist_to_name and param_levelist_to_name[key] != name:
+                ambiguous_keys.add(key)
+            else:
+                param_levelist_to_name[key] = name
+        for key in ambiguous_keys:
+            param_levelist_to_name.pop(key, None)
+
         def namer(field: ekd.Field, metadata: dict[str, Any]) -> str:
-            # TODO: Return the `namer` used when building the dataset
-            warnings.warn("🚧  TEMPORARY CODE 🚧: Use the remapping in the metadata")
             param, levelist, levtype = (
                 metadata.get("param"),
                 metadata.get("levelist"),
@@ -614,6 +623,10 @@ class Metadata(LegacyMixin):
             # Bug in eccodes that returns levelist for single level fields in GRIB2
             if levtype in ("sfc", "o2d"):
                 levelist = None
+
+            name = param_levelist_to_name.get((param, levelist))
+            if name is not None:
+                return name
 
             if levelist is None:
                 return param
@@ -1257,20 +1270,38 @@ class Metadata(LegacyMixin):
         return self._supporting_arrays
 
     @property
+    def _grid_indices(self) -> FloatArray | None:
+        """Return the grid indices."""
+        return self._supporting_arrays.get("grid_indices")
+
+    @property
     def latitudes(self) -> FloatArray | None:
         """Return the latitudes."""
-        return self._supporting_arrays.get("latitudes")
+        if (latitudes := self._supporting_arrays.get("latitudes")) is not None and (
+            _grid_indices := self._grid_indices
+        ) is not None:
+            latitudes = latitudes[_grid_indices]
+        return latitudes
 
     @property
     def longitudes(self) -> FloatArray | None:
         """Return the longitudes."""
-        return self._supporting_arrays.get("longitudes")
+        if (longitudes := self._supporting_arrays.get("longitudes")) is not None and (
+            _grid_indices := self._grid_indices
+        ) is not None:
+            longitudes = longitudes[_grid_indices]
+        return longitudes
 
     @property
     def grid_points_mask(self) -> FloatArray | None:
         """Return the grid points mask."""
         # TODO
         return None
+
+    @property
+    def task(self) -> str:
+        """Return the default task model."""
+        return "forecaster"
 
     def provenance_training(self) -> dict[str, Any]:
         """Get the environmental configuration when trained.
@@ -1486,7 +1517,7 @@ class MultiDatasetMetadata(Metadata):
 
     @cached_property
     def task(self) -> str:
-        return self._metadata_inference.task
+        return self._metadata_inference.get("task", "forecaster")
 
     @cached_property
     def timestep(self) -> datetime.timedelta:
@@ -1620,15 +1651,15 @@ class MetadataFactory:
         suffix = f" and custom base class `{base_class.__name__}`" if base_class is not Metadata else ""
 
         if datasets := metadata.get("metadata_inference", {}).get("dataset_names", []):
-            assert (
-                dataset_name in datasets
-            ), f"Multi-dataset name `{dataset_name}` not found in metadata. Available names: {datasets}"
-            LOG.info(f"Loading multi-dataset metadata with dataset name `{dataset_name}`{suffix}")
+            assert dataset_name in datasets, (
+                f"Multi-dataset name `{dataset_name}` not found in metadata. Available names: {datasets}"
+            )
+            LOG.debug(f"Loading multi-dataset metadata with dataset name `{dataset_name}`{suffix}")
             return type("MultiDatasetMetadata", (MultiDatasetMetadata, base_class), {})(
                 metadata, supporting_arrays, dataset_name=dataset_name
             )
 
-        LOG.info(f"Loading legacy single-dataset metadata{suffix}")
+        LOG.debug(f"Loading legacy single-dataset metadata{suffix}")
         return type("SingleDatasetMetadata", (SingleDatasetMetadata, base_class), {})(metadata, supporting_arrays)
 
 

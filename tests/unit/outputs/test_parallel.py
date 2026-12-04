@@ -292,6 +292,42 @@ class TestDetachTensors:
         assert isinstance(result["values"], np.ndarray)
 
 
+class TestDetachTensorsSnapshot:
+    """``mp.Queue.put`` pickles in a background thread *after* it returns, so arrays must be snapshotted.
+
+    Regression test for hourly accumulated fields (e.g. ``tp``) being written with the values of a
+    later step because the ``Accumulate`` post-processor modifies its buffer in place.
+    """
+
+    def test_numpy_array_is_copied(self):
+        arr = np.arange(5, dtype=np.float32)
+        result = _detach_tensors({"fields": {"tp": arr}})["fields"]["tp"]
+        assert result is not arr
+        assert not np.shares_memory(result, arr)
+        arr += 100  # later in-place modification by the caller must not leak into the snapshot
+        assert list(result) == [0, 1, 2, 3, 4]
+
+    def test_cpu_tensor_does_not_share_memory(self):
+        torch = pytest.importorskip("torch")
+        tensor = torch.arange(5, dtype=torch.float32)
+        result = _detach_tensors(tensor)
+        tensor += 100
+        assert list(result) == [0, 1, 2, 3, 4]
+
+    def test_sanitise_state_snapshots_accumulator(self):
+        from anemoi.inference.post_processors.accumulate import Accumulate
+
+        context = SimpleNamespace()
+        metadata = SimpleNamespace(dataset_name="data", accumulations=["tp"])
+        acc = Accumulate(context, metadata, accumulations=["tp"])
+
+        state = {"fields": {"tp": np.ones(4, dtype=np.float32)}, "date": datetime.datetime(2026, 1, 1)}
+        first = _sanitise_state(acc.process(state))
+        state = {"fields": {"tp": np.ones(4, dtype=np.float32)}, "date": datetime.datetime(2026, 1, 1)}
+        acc.process(state)  # the next step is accumulated before the first one is pickled
+        assert list(first["fields"]["tp"]) == [1, 1, 1, 1]
+
+
 # ── _sanitise_state ───────────────────────────────────────────────────────────
 
 
@@ -505,9 +541,56 @@ class TestChunkerByMetadata:
     def test_result_is_cached(self):
         typed = _make_typed_variables(2, levtype=["sfc", "pl"])
         chunker = Chunker(typed, num_writers=2)
-        first = chunker._grouped_fields_by_metadata(("levtype",))
-        second = chunker._grouped_fields_by_metadata(("levtype",))
+        field_names = ("field_0", "field_1")
+        first = chunker._grouped_fields_by_metadata(field_names, ("levtype",))
+        second = chunker._grouped_fields_by_metadata(field_names, ("levtype",))
         assert first is second
+
+    def test_field_absent_from_typed_variables_is_not_dropped(self):
+        # Only field_0 has metadata; field_1 is context-defined (absent from typed variables). It must still be chunked, grouped under None.
+        typed = {"field_0": SimpleNamespace(levtype="pl")}
+        chunker = Chunker(typed, num_writers=2)
+        sets = _chunk_field_sets(chunker.by_metadata(["levtype"]), _make_state(2))
+        assert set().union(*sets) == {"field_0", "field_1"}
+        assert {frozenset(s) for s in sets} == {
+            frozenset({"field_0"}),
+            frozenset({"field_1"}),
+        }
+
+    def test_all_fields_covered_when_none_have_metadata(self):
+        # No field has metadata at all -> single None group with every field.
+        chunker = Chunker({}, num_writers=2)
+        state = _make_state(4)
+        chunks = list(chunker.by_metadata(["levtype"])(state))
+        assert len(chunks) == 1
+        assert set(chunks[0]["fields"].keys()) == set(state["fields"].keys())
+
+    def test_no_empty_chunks_when_typed_variables_has_extra_fields(self):
+        # The typed variables references fields not present in the state; those metadata-only groups must not produce empty chunks.
+        typed = _make_typed_variables(6, levtype=["sfc", "sfc", "pl", "pl", "ml", "ml"])
+        chunker = Chunker(typed, num_writers=2)
+        # state only contains the first two fields (both "sfc")
+        state = _make_state(2)
+        chunks = list(chunker.by_metadata(["levtype"])(state))
+        assert all(len(c["fields"]) > 0 for c in chunks)
+        assert len(chunks) == 1
+        assert set(chunks[0]["fields"].keys()) == {"field_0", "field_1"}
+
+    def test_grouping_driven_by_state_fields(self):
+        # A field's group is determined by looking up its metadata for the
+        # fields actually in the state, not by iterating typed_variables.
+        typed = _make_typed_variables(4, levtype=["sfc", "pl", "sfc", "pl"])
+        chunker = Chunker(typed, num_writers=2)
+        # only field_1 (pl) and field_2 (sfc) are in the state
+        state = {
+            "fields": {"field_1": np.array([1.0]), "field_2": np.array([2.0])},
+            "date": "2020-01-01",
+        }
+        sets = _chunk_field_sets(chunker.by_metadata(["levtype"]), state)
+        assert {frozenset(s) for s in sets} == {
+            frozenset({"field_1"}),
+            frozenset({"field_2"}),
+        }
 
 
 # ── ParallelOutput (unit, no subprocesses) ────────────────────────────────────
@@ -646,6 +729,94 @@ class TestParallelOutputDispatch:
             po.dispatch_state_to_writers(_make_state(4), message=MessageType.STATE)
 
 
+class TestParallelOutputOpenMerge:
+    """The OPEN message must arrive exactly once per writer, with that writer's
+    chunks merged, so stateful backends see a single logical open() per step.
+    """
+
+    def _make_queues_and_processes(self, num_writers, alive=True):
+        queues = [MagicMock() for _ in range(num_writers)]
+        processes = [MagicMock() for _ in range(num_writers)]
+        for p in processes:
+            p.is_alive.return_value = alive
+        return queues, processes
+
+    def _received_per_writer(self, po):
+        """Return list of (message_type, field-name set) per put call, per writer."""
+        result = []
+        for q in po._queues:
+            calls = []
+            for call in q.put.call_args_list:
+                payload, msg_type = call.args[0]
+                calls.append((msg_type, set(payload["fields"].keys())))
+            result.append(calls)
+        return result
+
+    def test_open_sends_one_message_per_writer_even_with_more_chunks(self):
+        # by_size(1) on 5 fields, 2 writers -> 5 chunks round-robin, but OPEN
+        # must be merged into a single message per writer.
+        po = _make_parallel_output(num_writers=2, chunking_func=Chunker({}, 2).by_size(1))
+        po._queues, po._processes = self._make_queues_and_processes(2)
+        po.dispatch_state_to_writers(_make_state(5), message=MessageType.OPEN)
+
+        assert po._queues[0].put.call_count == 1
+        assert po._queues[1].put.call_count == 1
+
+    def test_open_merges_worker_chunks(self):
+        po = _make_parallel_output(num_writers=2, chunking_func=Chunker({}, 2).by_size(1))
+        po._queues, po._processes = self._make_queues_and_processes(2)
+        state = _make_state(5)
+        po.dispatch_state_to_writers(state, message=MessageType.OPEN)
+
+        per_writer = self._received_per_writer(po)
+        # chunks 0,2,4 -> writer 0 ; chunks 1,3 -> writer 1
+        assert per_writer[0] == [(MessageType.OPEN, {"field_0", "field_2", "field_4"})]
+        assert per_writer[1] == [(MessageType.OPEN, {"field_1", "field_3"})]
+
+    def test_open_covers_all_fields_exactly_once(self):
+        po = _make_parallel_output(num_writers=3, chunking_func=Chunker({}, 3).by_size(1))
+        po._queues, po._processes = self._make_queues_and_processes(3)
+        state = _make_state(7)
+        po.dispatch_state_to_writers(state, message=MessageType.OPEN)
+
+        from collections import Counter
+
+        counts = Counter()
+        for q in po._queues:
+            assert q.put.call_count == 1  # one merged OPEN per writer
+            payload, msg_type = q.put.call_args.args[0]
+            assert msg_type == MessageType.OPEN
+            counts.update(payload["fields"].keys())
+        assert set(counts) == set(state["fields"].keys())
+        assert all(c == 1 for c in counts.values())
+
+    def test_open_by_worker_one_message_per_writer(self):
+        po = _make_parallel_output(num_writers=2, chunking_func=Chunker({}, 2).by_worker())
+        po._queues, po._processes = self._make_queues_and_processes(2)
+        po.dispatch_state_to_writers(_make_state(4), message=MessageType.OPEN)
+        for q in po._queues:
+            assert q.put.call_count == 1
+            _, msg_type = q.put.call_args.args[0]
+            assert msg_type == MessageType.OPEN
+
+    def test_open_checks_writer_alive(self):
+        po = _make_parallel_output(num_writers=2, chunking_func=Chunker({}, 2).by_size(1))
+        po._queues, po._processes = self._make_queues_and_processes(2)
+        po._processes[1].is_alive.return_value = False
+        with pytest.raises(RuntimeError, match="Writer 1 is dead"):
+            po.dispatch_state_to_writers(_make_state(4), message=MessageType.OPEN)
+
+    def test_open_method_dispatches_open_message(self):
+        po = _make_parallel_output(num_writers=2)
+        po._queues, po._processes = self._make_queues_and_processes(2)
+        po._writers_running = True
+        po.open(_make_state(4))
+        for q in po._queues:
+            assert q.put.call_count == 1
+            _, msg_type = q.put.call_args.args[0]
+            assert msg_type == MessageType.OPEN
+
+
 class TestParallelOutputWriterAliveCheck:
     def test_dead_writer_raises_runtime_error(self):
         po = _make_parallel_output(num_writers=2)
@@ -671,17 +842,6 @@ class TestParallelOutputWriterAliveCheck:
         po._processes = [MagicMock()]
         po._processes[0].is_alive.return_value = True
         po._check_writer_alive(0)
-
-    def test_shutdown_joins_writer_before_checking_timeout(self):
-        po = _make_parallel_output(num_writers=1)
-        po._queues = [MagicMock()]
-        po._processes = [MagicMock()]
-        po._processes[0].is_alive.side_effect = [True, False]
-
-        po._terminate_all_writers(timeout_s=10)
-
-        po._processes[0].join.assert_called_once()
-        po._processes[0].terminate.assert_not_called()
 
 
 class TestParallelOutputInit:
@@ -714,6 +874,143 @@ class TestParallelOutputInit:
         po = self._make(num_writers=2, output={"recording": {"path": "out.json"}})
         assert "ParallelOutput" in repr(po)
         assert "num_writers=2" in repr(po)
+
+
+class _FakeProcess:
+    """Stand-in for ``mp.Process`` that never spawns anything or sleeps.
+
+    The process stays alive until ``join`` is called, unless ``hangs`` is set,
+    in which case it only dies once ``terminate`` has been called.
+    """
+
+    def __init__(self, alive=True, hangs=False):
+        self.alive = alive
+        self.hangs = hangs
+        self.join = MagicMock(side_effect=self._join)
+        self.terminate = MagicMock(side_effect=self._terminate)
+
+    def is_alive(self):
+        return self.alive
+
+    def _join(self, timeout=None):
+        if not self.hangs:
+            self.alive = False
+
+    def _terminate(self):
+        self.alive = False
+        self.hangs = False
+
+
+class TestParallelOutputWorkerTimeout:
+    def _make(self, **kwargs):
+        context, metadata = _make_context_and_metadata()
+        kwargs.setdefault("output", {"recording": {"path": "out.json"}})
+        return ParallelOutput(context, metadata, **kwargs)
+
+    def _with_fake_writers(self, processes):
+        po = _make_parallel_output(num_writers=len(processes))
+        po._queues = [MagicMock() for _ in processes]
+        po._processes = processes
+        return po
+
+    def test_default_worker_timeout(self):
+        assert self._make().worker_timeout == 300
+
+    @pytest.mark.parametrize("value", [-1, 0, 5])
+    def test_valid_worker_timeout_stored(self, value):
+        assert self._make(worker_timeout=value).worker_timeout == value
+
+    @pytest.mark.parametrize("value", [-2, -100])
+    def test_worker_timeout_below_minus_one_raises(self, value):
+        with pytest.raises(ValueError, match="worker_timeout must be >= -1"):
+            self._make(worker_timeout=value)
+
+    def test_close_forwards_worker_timeout(self):
+        po = self._with_fake_writers([_FakeProcess()])
+        po.worker_timeout = 7
+        po._terminate_all_writers = MagicMock()
+        po.close()
+        po._terminate_all_writers.assert_called_once_with(7)
+
+    def test_close_does_nothing_when_writers_not_running(self):
+        po = self._with_fake_writers([_FakeProcess()])
+        po._writers_running = False
+        po._terminate_all_writers = MagicMock()
+        po.close()
+        po._terminate_all_writers.assert_not_called()
+
+    def test_close_joins_with_configured_timeout(self):
+        processes = [_FakeProcess(), _FakeProcess()]
+        po = self._with_fake_writers(processes)
+        po.worker_timeout = 11
+        po.close()
+        for p in processes:
+            p.join.assert_called_once_with(11)
+
+    def test_terminate_sends_sentinel_to_live_writers_only(self):
+        processes = [_FakeProcess(), _FakeProcess(alive=False)]
+        po = self._with_fake_writers(processes)
+        po._terminate_all_writers(5)
+        po._queues[0].put.assert_called_once_with(("", MessageType.TERMINATE))
+        po._queues[1].put.assert_not_called()
+
+    def test_writer_exiting_within_timeout_is_not_terminated(self):
+        processes = [_FakeProcess(), _FakeProcess()]
+        po = self._with_fake_writers(processes)
+        po._terminate_all_writers(5)  # must not raise
+        for p in processes:
+            p.join.assert_called_once_with(5)
+            p.terminate.assert_not_called()
+        assert po._writers_running is False
+
+    def test_minus_one_joins_indefinitely_without_terminating(self):
+        processes = [_FakeProcess(), _FakeProcess()]
+        po = self._with_fake_writers(processes)
+        po._terminate_all_writers(-1)  # must not raise
+        for p in processes:
+            p.join.assert_called_once_with(None)
+            p.terminate.assert_not_called()
+
+    def test_zero_timeout_is_finite_not_indefinite(self):
+        process = _FakeProcess(hangs=True)
+        po = self._with_fake_writers([process])
+        with pytest.raises(RuntimeError):
+            po._terminate_all_writers(0)
+        # first join is the finite one, the second follows the forced terminate
+        assert process.join.call_args_list[0].args == (0,)
+
+    def test_hung_writer_is_forcibly_terminated_and_raises(self):
+        process = _FakeProcess(hangs=True)
+        po = self._with_fake_writers([process])
+        with pytest.raises(RuntimeError, match="forcefully terminated"):
+            po._terminate_all_writers(3)
+        process.terminate.assert_called_once_with()
+        # finite join first, then an unbounded join once the process has been terminated
+        assert [c.args for c in process.join.call_args_list] == [(3,), ()]
+
+    def test_only_hung_writers_are_terminated(self):
+        healthy, hung = _FakeProcess(), _FakeProcess(hangs=True)
+        po = self._with_fake_writers([healthy, hung])
+        with pytest.raises(RuntimeError):
+            po._terminate_all_writers(3)
+        healthy.terminate.assert_not_called()
+        hung.terminate.assert_called_once_with()
+
+    def test_all_writers_are_handled_before_raising(self):
+        # A hung first writer must not stop later writers from being joined
+        hung, healthy = _FakeProcess(hangs=True), _FakeProcess()
+        po = self._with_fake_writers([hung, healthy])
+        with pytest.raises(RuntimeError):
+            po._terminate_all_writers(3)
+        healthy.join.assert_called_once_with(3)
+
+    def test_close_raises_when_writer_hangs(self):
+        process = _FakeProcess(hangs=True)
+        po = self._with_fake_writers([process])
+        po.worker_timeout = 2
+        with pytest.raises(RuntimeError, match="forcefully terminated"):
+            po.close()
+        process.terminate.assert_called_once_with()
 
 
 class TestParallelOutputChunkStrategy:

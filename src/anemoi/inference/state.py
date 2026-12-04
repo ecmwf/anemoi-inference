@@ -10,6 +10,8 @@
 import datetime
 import itertools
 
+import numpy as np
+
 from anemoi.inference.types import State
 
 
@@ -44,7 +46,7 @@ def check_state(state: State, title: str = "<state>") -> None:
             shape = values.shape
         elif shape != values.shape:
             raise ValueError(
-                f"Field '{field}' in state '{title}' has different shape: " f"{shape} and {values.shape} ({input=})."
+                f"Field '{field}' in state '{title}' has different shape: {shape} and {values.shape} ({input=})."
             )
 
     date = state.get("date")
@@ -55,7 +57,7 @@ def check_state(state: State, title: str = "<state>") -> None:
 
 
 def combine_states(*states: State) -> State:
-    """Combine multiple states into one.
+    """Combine multiple states into one along the fields dimension.
 
     Parameters
     ----------
@@ -77,7 +79,6 @@ def combine_states(*states: State) -> State:
     first_input = combined.get("_input")
 
     for state in states[1:]:
-
         this_input = state.get("_input")
 
         for name, values in itertools.chain(combined["fields"].items(), state.get("fields", {}).items()):
@@ -114,7 +115,7 @@ def combine_states(*states: State) -> State:
 
             if type(combined[key]) is not type(value):
                 raise ValueError(
-                    f"Key '{key}' has different types in the states: " f"{type(combined[key])} and {type(value)}."
+                    f"Key '{key}' has different types in the states: {type(combined[key])} and {type(value)}."
                 )
 
             if isinstance(value, np.ndarray) and isinstance(combined[key], np.ndarray):
@@ -157,3 +158,39 @@ def reduce_state(state: State) -> State:
         else:
             reduced_state["fields"][field] = values
     return reduced_state
+
+
+def concat_states(states: list[State]) -> State:
+    """Concatenate a list of states along the date dimension.
+
+    Parameters
+    ----------
+    states : list of State
+        The list of states to concatenate.
+
+    Returns
+    -------
+    State
+        The concatenated state
+    """
+
+    if not states:
+        raise ValueError("No states to concatenate.")
+
+    # Check if all states have the same fields
+    fields = states[0]["fields"].keys()
+    for s in states:
+        if s["fields"].keys() != fields:
+            raise ValueError("All states must have the same fields to concatenate.")
+
+    # Sort states by date to ensure correct concatenation order
+    states = sorted(states, key=lambda s: s["date"])
+
+    concatenated_state = states[0].copy()
+    for key in concatenated_state["fields"]:
+        concatenated_state["fields"][key] = np.concatenate([s["fields"][key] for s in states], axis=0)
+
+    concatenated_state["date"] = states[-1]["date"]
+    concatenated_state["_input"] = states[-1].get("_input", None)
+
+    return concatenated_state

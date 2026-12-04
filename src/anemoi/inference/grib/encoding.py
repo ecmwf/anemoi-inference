@@ -334,6 +334,11 @@ def grib_keys(
                 if v is None:
                     continue
                 k = "typeOfLevel"
+
+            if k == "levelist":
+                # `levelist` is a mars-namespace key that non-ECMWF definitions
+                # (e.g. the COSMO/ICON ones) may not define; `level` is universal.
+                k = "level"
             result.setdefault(k, v)
 
     result = {k: v for k, v in sorted(result.items(), key=_ordering) if v is not None}
@@ -396,7 +401,6 @@ def check_encoding(handle: Any, keys: dict[str, Any], first: bool = True) -> Non
             mismatches[k] = f'Expected "{v}" but got "{w}"'
 
     if mismatches:
-
         if first:
             import eccodes
             from earthkit.data.readers.grib.codes import GribCodesHandle
