@@ -74,3 +74,22 @@ class Processor(ABC):
             The patched data request.
         """
         return data_request
+
+    def patch_data_requests(self, data_request: DataRequest) -> list[DataRequest]:
+        """Patch the data request, possibly into several requests.
+
+        Override this to split one request into several. The default calls
+        `patch_data_request`, so existing processors that only override the
+        singular method keep working.
+
+        Parameters
+        ----------
+        data_request : DataRequest
+            The data request to be patched.
+
+        Returns
+        -------
+        list[DataRequest]
+            The patched data requests.
+        """
+        return [self.patch_data_request(data_request)]
