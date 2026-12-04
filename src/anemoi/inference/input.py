@@ -13,7 +13,10 @@ from typing import TYPE_CHECKING, Any
 
 from anemoi.inference.pre_processors import create_pre_processor
 from anemoi.inference.processor import Processor
-from anemoi.inference.types import Date, ProcessorConfig, State
+from anemoi.inference.types import DataRequest
+from anemoi.inference.types import Date
+from anemoi.inference.types import ProcessorConfig
+from anemoi.inference.types import State
 from anemoi.inference.variables import Variables
 
 if TYPE_CHECKING:
@@ -68,13 +71,16 @@ class Input(ABC):
         self.purpose = purpose
 
     @cached_property
+    def _inner_pre_processors(self) -> list[Processor]:
+        """Return the inner-level pre-processors, configured on this input."""
+        return [create_pre_processor(self.context, processor, self.metadata) for processor in self._pre_processor_confs]
+
+    @cached_property
     def pre_processors(self) -> list[Processor]:
         """Return pre-processors."""
 
-        processors = []
         # inner-level pre-processors
-        for processor in self._pre_processor_confs:
-            processors.append(create_pre_processor(self.context, processor, self.metadata))
+        processors = list(self._inner_pre_processors)
 
         # top-level pre-processors
         if hasattr(self.context, "pre_processors"):
@@ -160,26 +166,32 @@ class Input(ABC):
         """
         return list(self.metadata.variable_to_input_tensor_index.keys())
 
-    def patch_data_request(self, request: Any) -> Any:
+    def patch_data_request(self, request: DataRequest) -> list[DataRequest]:
         """Patch the data request.
 
-        Uses both the context and input preprocessors.
+        Applies the inner pre-processors, then the context pre-processors. Each processor is applied once.
 
         Parameters
         ----------
-        request : Any
+        request : DataRequest
             The data request.
 
         Returns
         -------
-        Any
-            The patched data request.
+        list[DataRequest]
+            The patched data requests, as a list since a processor may split a request into several.
         """
-        request = self.context.patch_data_request(request, self.dataset_name)
-        for p in self.pre_processors:
-            request = p.patch_data_request(request)
+        requests = [request]
 
-        return request
+        # Inner pre-processors first, as in `pre_process`
+        for processor in self._inner_pre_processors:
+            requests = [out for req in requests for out in processor.patch_data_requests(req)]
+
+        # The context applies its own pre-processors, so they are not applied again here
+        if hasattr(self.context, "patch_data_request"):
+            requests = [out for req in requests for out in self.context.patch_data_request(req, self.dataset_name)]
+
+        return requests
 
     def set_private_attributes(self, state: State, value: Any) -> None:
         """Provide a way to a subclass to set private attributes in the state

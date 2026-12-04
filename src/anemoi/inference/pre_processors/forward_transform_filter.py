@@ -15,6 +15,7 @@ from anemoi.transform.filters import filter_registry
 
 from anemoi.inference.decorators import main_argument
 from anemoi.inference.metadata import Metadata
+from anemoi.inference.types import DataRequest
 from anemoi.inference.types import State
 
 from ..processor import Processor
@@ -81,20 +82,40 @@ class ForwardTransformFilter(Processor):
         state["fields"] = self.filter.forward(state["fields"])
         return state
 
-    def patch_data_request(self, data_request: Any) -> Any:
+    def patch_data_request(self, data_request: DataRequest) -> DataRequest | list[DataRequest]:
         """Patch the data request using the filter.
 
         Parameters
         ----------
-        data_request : object
+        data_request : DataRequest
             The data request to be patched.
 
         Returns
         -------
-        object
-            The patched data request.
+        DataRequest | list[DataRequest]
+            The patched data request, or a list of requests if the filter splits it.
         """
         return self.filter.patch_data_request(data_request)
+
+    def patch_data_requests(self, data_request: DataRequest) -> list[DataRequest]:
+        """Patch the data request, which may be split into several requests.
+
+        Calls `patch_data_request`, so a subclass overriding only that method is respected.
+
+        Parameters
+        ----------
+        data_request : DataRequest
+            The data request to be patched.
+
+        Returns
+        -------
+        list[DataRequest]
+            The patched data requests. A single request gives a one-item list.
+        """
+        out = self.patch_data_request(data_request)
+        if isinstance(out, dict):
+            return [out]
+        return list(out)
 
     def __repr__(self) -> str:
         """Return a string representation of the ForwardTransformFilter object.
