@@ -306,10 +306,10 @@ class TemporalDownscalerMultiOutRunner(Runner):
                 initial_states[dataset]["step"] = to_timedelta(0)
                 initial_states[dataset]["temporally_downscaled"] = False
                 # Extract fields from the first time step of input tensor
-                input_numpy = (
-                    input_tensors_torch[dataset][0, boundary_times[0]].cpu().numpy()
-                )  # # Select the initial boundary state (t) - First time step
-                for i in range(input_numpy.shape[-1]):
+                input_first_step = input_tensors_torch[dataset][
+                    0, boundary_times[0]
+                ]  # # Select the initial boundary state (t) - First time step
+                for i in range(input_first_step.shape[-1]):
                     var_name = None
                     for (
                         var,
@@ -319,7 +319,7 @@ class TemporalDownscalerMultiOutRunner(Runner):
                             var_name = var
                             break
                     if var_name and var_name in handler.metadata.output_tensor_index_to_variable.values():
-                        initial_states[dataset]["fields"][var_name] = input_numpy[:, i]
+                        initial_states[dataset]["fields"][var_name] = input_first_step[:, i]
 
             yield initial_states
 
@@ -353,12 +353,8 @@ class TemporalDownscalerMultiOutRunner(Runner):
                             self.checkpoint.timestep,
                         )
 
-                    # Detach tensor and squeeze (should we detach here?)
-                    with ProfilingLabel("Sending output to cpu", self.use_profiler):
-                        # squeeze batch and ensemble dims of tensor with shape: (batch, steps, ensemble, values, variables)
-                        output = np.squeeze(
-                            y_pred[dataset].cpu().numpy(), axis=(0, 2)
-                        )  # shape: (steps, values, variables)
+                    # squeeze batch and ensemble dims of tensor with shape: (batch, steps, ensemble, values, variables)
+                    output = torch.squeeze(y_pred[dataset], dim=(0, 2))  # shape: (steps, values, variables)
 
                     if handler.trace:
                         handler.trace.write_output_tensor(
