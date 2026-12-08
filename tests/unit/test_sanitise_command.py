@@ -49,8 +49,16 @@ NAMED_MULTI_METADATA = {
     },
 }
 
+URL_ENCODED_METADATA = {
+    **FLAT_METADATA,
+    "mlflow": {
+        "tracking_uri": "https://mlflow.example.com",
+        "artifact_uri": "https://mybucket/mlflow/artifacts",
+    },
+}
 
-def _run_sanitise(metadata, supporting_arrays=None):
+
+def _run_sanitise(metadata, supporting_arrays=None, level=1):
     """Run SanitiseCmd.run against an in-memory metadata dict; returns what replace_metadata got."""
     if supporting_arrays is None:
         supporting_arrays = {}
@@ -70,7 +78,7 @@ def _run_sanitise(metadata, supporting_arrays=None):
     ):
         mp.setattr("anemoi.utils.checkpoints.load_metadata", fake_load_metadata)
         mp.setattr("anemoi.utils.checkpoints.replace_metadata", fake_replace_metadata)
-        SanitiseCmd().run(Namespace(path="dummy.ckpt"))
+        SanitiseCmd().run(Namespace(path="dummy.ckpt", level=level))
 
     return written
 
@@ -152,3 +160,17 @@ def test_already_sanitised_metadata_is_untouched():
     }
     written = _run_sanitise(metadata)
     assert not written, "unchanged metadata must not be rewritten"
+
+
+def test_url_santisation_level_1():
+    written = _run_sanitise(URL_ENCODED_METADATA, level=1)["metadata"]
+
+    assert written["mlflow"]["tracking_uri"] == "https://mlflow.example.com"
+    assert written["mlflow"]["artifact_uri"] == "https://mybucket/mlflow/artifacts"
+
+
+def test_url_santisation_level_2():
+    written = _run_sanitise(URL_ENCODED_METADATA, level=2)["metadata"]
+
+    assert written["mlflow"]["tracking_uri"] == "https://hidden"
+    assert written["mlflow"]["artifact_uri"] == "https://hidden/mlflow/artifacts"
