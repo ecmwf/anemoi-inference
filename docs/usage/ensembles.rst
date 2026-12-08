@@ -136,9 +136,8 @@ your data. Note that just like in the output path, ``number`` needs to be explic
 ****************************
 
 From Python, the runner can run ensemble members itself.
-``Runner.run()`` takes a ``member`` argument, the index of the member to
-run. ``Runner.run_members()`` runs several members together and yields,
-for each output step, the list of the members' states, in the order of
+``Runner.run_ensemble()`` runs several members together and yields, for
+each output step, the list of the members' states, in the order of
 ``members``. Every output state carries its member index under the
 ``member`` key.
 
@@ -152,7 +151,7 @@ for each output step, the list of the members' states, in the order of
    input_states = ...  # one state per dataset, as passed to `run()`
 
    members = range(10)
-   for states in runner.run_members(input_states=input_states, lead_time=120, members=members):
+   for states in runner.run_ensemble(input_states=input_states, lead_time=120, members=members):
        for member, member_states in zip(members, states):
            ...  # member_states: one state per dataset
 
@@ -160,15 +159,15 @@ The example takes the input states as given: ``anemoi-inference`` has
 no public call that builds them for a date; ``Runner.execute()`` shows
 how the runner does it.
 
-``run_members()`` keeps all the members in memory at the same time. To
-run the members one after the other, call ``run(member=...)`` once per
-member: a member gives the same forecast either way.
+``run_ensemble()`` keeps all the members in memory at the same time. To
+run the members one after the other, call it once per member, with
+``members=[member]``: a member gives the same forecast either way.
 
 Seeding of members
 ==================
 
-When a member is given, the runner seeds PyTorch with
-``torch.manual_seed()`` before every model call. The seed is
+``run_ensemble()`` seeds PyTorch with ``torch.manual_seed()`` before
+every model call of every member. The seed is
 ``member_seed(seed, date, member, call)``, a hash of:
 
 -  ``seed``, the runner's seed (the :ref:`seed <top-level-seed>`
@@ -182,17 +181,19 @@ other members or on the order in which the members are run: member 3
 gives the same forecast alone, with members ``range(10)`` or with
 members ``[5, 3]``.
 
-Members are reproducible only if the ``seed`` option is set. Otherwise
-the runner's seed is chosen at random in every process (see `Default
-behaviour`_), and so are the members.
+A member is reproducible from one run to the next only if the ``seed``
+option is set. Otherwise the runner's seed is chosen at random in every
+process (see `Default behaviour`_), and so are the members. For
+bit-identical members, also set the :ref:`deterministic
+<top-level-deterministic>` option (see `Reproducibility`_).
 
 Only the model call is seeded. Random numbers drawn elsewhere, for
 example in a custom processor, are not.
 
-Without a member (the default), the runner seeds only once, when it is
-created. A run with a member leaves the random number generator in the
-state of its last model call, so a later run without a member on the
-same runner draws different random numbers than it would have otherwise.
+``run()`` seeds only once, when the runner is created.
+``run_ensemble()`` leaves the random number generator in the state of
+the last model call, so a later ``run()`` on the same runner draws
+different random numbers than it would have otherwise.
 
 With the parallel runner
 ========================
@@ -200,18 +201,18 @@ With the parallel runner
 Members also work with the :ref:`parallel runner <parallel-inference>`.
 Every rank seeds with the same value before each model call (see
 `Parallel runs`_ for why). The model call involves all the ranks, so
-every rank must make the same calls to ``run()`` or ``run_members()``,
-with the same members in the same order. Also:
+every rank must make the same calls to ``run_ensemble()``, with the same
+members in the same order. Also:
 
 -  The parallel runner destroys its process group at the end of
-   ``execute()`` only. When you call ``run()`` or ``run_members()``
-   yourself, destroy it when you are done, with
+   ``execute()`` only. When you call ``run_ensemble()`` yourself,
+   destroy it when you are done, with
    ``torch.distributed.destroy_process_group()``.
 
 -  With a cluster that starts its own processes (``manual``),
    ``create_runner()`` runs the whole forecast in those processes, as
    ``anemoi-inference run`` does, and returns an object without
-   ``run()`` or ``run_members()``. Use a cluster whose processes are
+   ``run_ensemble()``. Use a cluster whose processes are
    started by a launcher (Slurm, MPI, torchrun).
 
 **************
@@ -240,8 +241,10 @@ next. The random numbers drawn for a given seed may differ if any of
 these change.
 
 Even then, the forecasts are not guaranteed to be bit-for-bit identical:
-``anemoi-inference`` does not enable the deterministic algorithms of
-PyTorch, so the results can differ slightly between runs. Differences are
+by default, ``anemoi-inference`` does not enable the deterministic
+algorithms of PyTorch, so the results can differ slightly between runs.
+Set the :ref:`deterministic <top-level-deterministic>` option to enable
+them. Differences are
 more likely when changing, for example:
 
 -  the hardware, such as the type of GPU,
@@ -251,7 +254,7 @@ more likely when changing, for example:
 
 The same holds for members run from Python: a member is reproducible for
 the same seed, number of GPUs and type of GPU, and is not bit-for-bit
-identical across numbers of GPUs, with or without a member.
+identical across numbers of GPUs.
 
 Small differences are expected to grow with the lead time. To get results
 that are as close as possible between runs, use the same seed, the same

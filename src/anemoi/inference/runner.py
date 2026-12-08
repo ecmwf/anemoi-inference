@@ -270,12 +270,7 @@ class Runner(Context):
         self._device = value
 
     def run(
-        self,
-        *,
-        input_states: dict[str, State],
-        lead_time: str | int | datetime.timedelta,
-        return_numpy: bool = True,
-        member: int | None = None,
+        self, *, input_states: dict[str, State], lead_time: str | int | datetime.timedelta, return_numpy: bool = True
     ) -> Generator[dict[str, State], None, None]:
         """Run the model.
 
@@ -288,11 +283,6 @@ class Runner(Context):
         return_numpy : bool, optional
             Whether to return the output state fields as numpy arrays, by default True.
             Otherwise, it will return torch tensors.
-        member : int | None, optional
-            Index of the ensemble member to run, by default None.
-            If set, the global random number generator is seeded before every model call with
-            `member_seed(seed, date, member, call)` and every output state carries the index under `member`.
-            A runner overriding `predict_step` must call `super().predict_step`.
 
         Returns
         -------
@@ -311,9 +301,6 @@ class Runner(Context):
             self.reference_date = next(iter(input_states.values()))["date"]
 
         lead_time = to_timedelta(lead_time)
-        ensemble_member = (
-            None if member is None else _Member(member, as_datetime(next(iter(input_states.values()))["date"]))
-        )
 
         with ProfilingRunner(self.use_profiler):
             with ProfilingLabel("Prepare input tensor", self.use_profiler):
@@ -323,29 +310,29 @@ class Runner(Context):
                 }
 
             try:
-                output = self.forecast(lead_time, input_tensors, input_states)
-                if ensemble_member is not None:
-                    output = self._member_forecast(output, ensemble_member)
-                yield from self.prepare_output_state(output, return_numpy)
+                yield from self.prepare_output_state(
+                    self.forecast(lead_time, input_tensors, input_states), return_numpy
+                )
             except (TypeError, ModuleNotFoundError, AttributeError):
                 self.checkpoint.report_error()
                 raise
             finally:
                 self.complete_forecast_hook()
 
-    def run_members(
+    def run_ensemble(
         self,
         *,
         input_states: dict[str, State],
         lead_time: str | int | datetime.timedelta,
-        members: Iterable[int],
         return_numpy: bool = True,
+        members: Iterable[int],
     ) -> Generator[list[dict[str, State]], None, None]:
         """Run several ensemble members in lockstep.
 
-        Each member is a `run(..., member=member)` of its own, seeded before every model call, so its model calls
-        draw the same random numbers alone, within any set of members and in any order. Memory grows with the
-        number of members.
+        Each member is a `run()` of its own, seeded before every model call with
+        `member_seed(seed, date, member, call)`, so its model calls draw the same random numbers alone, within any
+        set of members and in any order. Memory grows with the number of members. A runner overriding
+        `predict_step` must call `super().predict_step`.
 
         Parameters
         ----------
@@ -353,18 +340,23 @@ class Runner(Context):
             The input states for each dataset, shared by all members.
         lead_time : Union[str, int, datetime.timedelta]
             The lead time.
-        members : Iterable[int]
-            The indices of the members to run.
         return_numpy : bool, optional
             Whether to return the output state fields as numpy arrays, by default True.
+        members : Iterable[int]
+            The indices of the members to run.
 
         Yields
         ------
         list[dict[str, State]]
-            For each output step, the states of every member, in the order of `members`.
+            For each output step, the states of every member, in the order of `members`. Every state carries the
+            member index under `member`.
         """
+        date = as_datetime(next(iter(input_states.values()))["date"])
         forecasts = [
-            self.run(input_states=input_states, lead_time=lead_time, return_numpy=return_numpy, member=member)
+            self._member_forecast(
+                self.run(input_states=input_states, lead_time=lead_time, return_numpy=return_numpy),
+                _Member(member, date),
+            )
             for member in members
         ]
         # Interleaved forecasts leave inference mode out of order
@@ -380,17 +372,20 @@ class Runner(Context):
         self, forecast: Generator[dict[str, State], None, None], member: _Member
     ) -> Generator[dict[str, State], None, None]:
         """Advance `forecast` as `member`, so that `predict_step` seeds for it."""
-        while True:
-            self._member = member
-            try:
-                states = next(forecast)
-            except StopIteration:
-                return
-            finally:
-                self._member = None
-            for state in states.values():
-                state["member"] = member.index
-            yield states
+        try:
+            while True:
+                self._member = member
+                try:
+                    states = next(forecast)
+                except StopIteration:
+                    return
+                finally:
+                    self._member = None
+                for state in states.values():
+                    state["member"] = member.index
+                yield states
+        finally:
+            forecast.close()
 
     def prepare_output_state(
         self, output: Generator[dict[str, State], None, None], return_numpy: bool

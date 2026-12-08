@@ -66,12 +66,14 @@ def test_members() -> None:
     runner.execute()
     del runner.run
 
-    def alone(member: int | None = None) -> list:
-        return [_fields(s) for s in runner.run(input_states=states, lead_time="18h", member=member)]
+    def alone(member: int | None = None, input_states: dict[str, State] = states) -> list:
+        if member is None:
+            return [_fields(s) for s in runner.run(input_states=input_states, lead_time="18h")]
+        return [_fields(s) for [s] in runner.run_ensemble(input_states=input_states, lead_time="18h", members=[member])]
 
     def together(members: list[int]) -> dict[int, list]:
         result = {member: [] for member in members}
-        for step in runner.run_members(input_states=states, lead_time="18h", members=members):
+        for step in runner.run_ensemble(input_states=states, lead_time="18h", members=members):
             assert [next(iter(s.values()))["member"] for s in step] == members
             for member, s in zip(members, step):
                 result[member].append(_fields(s))
@@ -84,10 +86,10 @@ def test_members() -> None:
     for members in ([0, 1, 2], [3, 2]):
         assert together(members)[2] == member
     aware = {name: {**s, "date": INIT.replace(tzinfo=datetime.timezone.utc)} for name, s in states.items()}
-    assert [_fields(s) for s in runner.run(input_states=aware, lead_time="18h", member=2)] == member
+    assert alone(2, aware) == member
 
     # no member: no reseed and no `member` key, also while a member's forecast is suspended
-    suspended = runner.run(input_states=states, lead_time="18h", member=1)
+    suspended = runner.run_ensemble(input_states=states, lead_time="18h", members=[1])
     next(suspended)
     assert alone() != alone()
     assert all("member" not in s for s in next(runner.run(input_states=states, lead_time="18h")).values())
