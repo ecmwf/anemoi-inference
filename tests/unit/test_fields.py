@@ -13,6 +13,7 @@ import datetime
 import earthkit.data as ekd
 import numpy as np
 import pytest
+from anemoi.transform import FieldList
 
 from anemoi.inference.fields import FieldMetadata
 from anemoi.inference.fields import _levtype_to_level_type
@@ -289,7 +290,7 @@ def test_name_fields():
     def unnamed(field):
         return field.set(**{"labels.name": None})
 
-    fields = ekd.create_fieldlist(
+    fields = FieldList.from_fields(
         [
             unnamed(_field({"param": "t", "levelist": 850, "levtype": "pl"}, labels={"keep": "yes"})),
             unnamed(_field({"param": "2t", "levtype": "sfc"})),
@@ -319,4 +320,4 @@ def test_name_fields_empty():
     def namer(field, md):
         raise AssertionError("namer called")
 
-    assert len(name_fields(ekd.create_fieldlist([]), namer)) == 0
+    assert len(name_fields(FieldList.from_fields([]), namer)) == 0
