@@ -14,11 +14,13 @@ import earthkit.data as ekd
 import numpy as np
 import pytest
 
-from anemoi.inference.fields import FieldMetadata
-from anemoi.inference.fields import _levtype_to_level_type
-from anemoi.inference.fields import field_from_grib_keys
-from anemoi.inference.fields import get_metadata_dict
-from anemoi.inference.fields import name_fields
+from anemoi.inference.fields import (
+    FieldMetadata,
+    _levtype_to_level_type,
+    field_from_grib_keys,
+    get_metadata_dict,
+    name_fields,
+)
 
 DATE = datetime.datetime(2020, 1, 1, 6)
 LATS = np.array([10.0, 10.0, 0.0, 0.0])

@@ -27,20 +27,16 @@ from pathlib import Path
 from typing import IO
 
 import numpy as np
-from anemoi.utils.provenance import gather_provenance_info
-from anemoi.utils.provenance import path_md5
+from anemoi.utils.provenance import gather_provenance_info, path_md5
 from earthkit.data.utils.dates import to_datetime
 
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
-from anemoi.inference.provenance import PARTIAL_SUFFIX
-from anemoi.inference.provenance import OutputManifest
+from anemoi.inference.provenance import PARTIAL_SUFFIX, OutputManifest
 from anemoi.inference.types import State
 from anemoi.inference.utils.templating import render_template
 
-from ..decorators import ensure_dir
-from ..decorators import format_dataset_name
-from ..decorators import main_argument
+from ..decorators import ensure_dir, format_dataset_name, main_argument
 from ..output import Output
 from . import output_registry
 

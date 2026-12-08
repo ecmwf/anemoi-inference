@@ -10,10 +10,7 @@
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
-from typing import Literal
-from typing import TypedDict
-from typing import overload
+from typing import TYPE_CHECKING, Literal, TypedDict, overload
 
 from anemoi.utils.provenance import gather_provenance_info
 from packaging.version import Version

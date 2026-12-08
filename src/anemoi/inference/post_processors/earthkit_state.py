@@ -19,9 +19,7 @@ import earthkit.data as ekd
 import numpy as np
 from anemoi.transform.variables import Variable
 
-from anemoi.inference.fields import LABEL_TYPES
-from anemoi.inference.fields import field_from_grib_keys
-from anemoi.inference.fields import get_metadata_dict
+from anemoi.inference.fields import LABEL_TYPES, field_from_grib_keys, get_metadata_dict
 from anemoi.inference.types import State
 
 LOG = logging.getLogger(__name__)

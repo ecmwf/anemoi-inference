@@ -17,8 +17,7 @@ of another model as its initial conditions (stacking).
 import threading
 import time
 from collections import defaultdict
-from datetime import datetime
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import numpy as np
