@@ -8,8 +8,7 @@
 # nor does it submit to any jurisdiction.
 
 import itertools
-from datetime import datetime
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 

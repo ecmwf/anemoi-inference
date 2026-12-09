@@ -9,13 +9,11 @@
 
 
 import logging
-from datetime import datetime
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import numpy as np
-from anemoi.transform.fields import new_field_from_numpy
-from anemoi.transform.fields import new_fieldlist_from_list
+from anemoi.transform.fields import new_field_from_numpy, new_fieldlist_from_list
 from anemoi.utils.dates import as_timedelta
 from earthkit.data.utils.dates import to_datetime
 
@@ -23,8 +21,7 @@ from anemoi.inference.context import Context
 from anemoi.inference.fields import get_metadata_dict
 from anemoi.inference.inputs.utils import request_datetimes
 from anemoi.inference.metadata import Metadata
-from anemoi.inference.types import DataRequest
-from anemoi.inference.types import State
+from anemoi.inference.types import DataRequest, State
 
 from ..processor import Processor
 from . import pre_processor_registry

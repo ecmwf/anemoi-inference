@@ -15,8 +15,7 @@ the call to MARS is replaced by a capture of the requests, after all the overrid
 """
 
 import json
-from datetime import datetime
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
