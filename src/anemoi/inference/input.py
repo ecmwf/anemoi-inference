@@ -13,10 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from anemoi.inference.pre_processors import create_pre_processor
 from anemoi.inference.processor import Processor
-from anemoi.inference.types import DataRequest
-from anemoi.inference.types import Date
-from anemoi.inference.types import ProcessorConfig
-from anemoi.inference.types import State
+from anemoi.inference.types import DataRequest, Date, ProcessorConfig, State
 from anemoi.inference.variables import Variables
 
 if TYPE_CHECKING:

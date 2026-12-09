@@ -15,8 +15,7 @@ from anemoi.transform.filters import filter_registry
 
 from anemoi.inference.decorators import main_argument
 from anemoi.inference.metadata import Metadata
-from anemoi.inference.types import DataRequest
-from anemoi.inference.types import State
+from anemoi.inference.types import DataRequest, State
 
 from ..processor import Processor
 from . import pre_processor_registry

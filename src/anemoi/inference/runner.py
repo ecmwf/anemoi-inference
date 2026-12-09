@@ -41,9 +41,7 @@ from anemoi.inference.post_processors import create_post_processor
 from anemoi.inference.pre_processors import create_pre_processor
 from anemoi.inference.processor import Processor
 from anemoi.inference.tensors import TensorHandler
-from anemoi.inference.types import DataRequest
-from anemoi.inference.types import FloatArray
-from anemoi.inference.types import State
+from anemoi.inference.types import DataRequest, FloatArray, State
 
 from .checkpoint import Checkpoint
 from .context import Context
