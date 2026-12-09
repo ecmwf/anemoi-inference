@@ -12,8 +12,7 @@ from datetime import datetime
 
 import pytest
 
-from anemoi.inference.inputs.utils import convert_dates_to_steps
-from anemoi.inference.inputs.utils import request_datetimes
+from anemoi.inference.inputs.utils import convert_dates_to_steps, request_datetimes
 
 
 @pytest.mark.parametrize(

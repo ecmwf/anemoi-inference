@@ -15,9 +15,7 @@ from typing import Any
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
 from anemoi.inference.state import combine_states
-from anemoi.inference.types import DataRequest
-from anemoi.inference.types import Date
-from anemoi.inference.types import State
+from anemoi.inference.types import DataRequest, Date, State
 
 from ..input import Input
 from . import create_input, input_registry

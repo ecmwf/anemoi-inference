@@ -16,14 +16,12 @@ from pathlib import Path
 
 import pytest
 
-from anemoi.inference.commands.retrieve import RetrieveCmd
-from anemoi.inference.commands.retrieve import checkpoint_to_requests
+from anemoi.inference.commands.retrieve import RetrieveCmd, checkpoint_to_requests
 from anemoi.inference.config.run import RunConfiguration
 from anemoi.inference.inputs.ekd import RequestInput
 from anemoi.inference.runner import Runner
 from anemoi.inference.runners import create_runner
-from anemoi.inference.testing import fake_checkpoints
-from anemoi.inference.testing import files_for_tests
+from anemoi.inference.testing import fake_checkpoints, files_for_tests
 
 DATASET = "data"
 

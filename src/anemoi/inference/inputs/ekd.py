@@ -29,15 +29,11 @@ from anemoi.inference.context import Context
 from anemoi.inference.decorators import format_dataset_name, main_argument
 from anemoi.inference.fields import name_fields
 from anemoi.inference.metadata import Metadata
-from anemoi.inference.types import DataRequest
-from anemoi.inference.types import Date
-from anemoi.inference.types import FloatArray
-from anemoi.inference.types import State
+from anemoi.inference.types import DataRequest, Date, FloatArray, State
 
 from ..checks import check_data
 from ..input import Input
-from .utils import convert_dates_to_steps
-from .utils import request_datetimes
+from .utils import convert_dates_to_steps, request_datetimes
 
 LOG = logging.getLogger(__name__)
 

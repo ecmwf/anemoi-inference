@@ -12,8 +12,7 @@ from datetime import datetime
 
 from earthkit.data.utils.dates import to_datetime
 
-from anemoi.inference.types import DataRequest
-from anemoi.inference.types import Date
+from anemoi.inference.types import DataRequest, Date
 
 
 def convert_dates_to_steps(dates: list[Date], base_date: Date, *, allow_negative: bool = True) -> list[int]:

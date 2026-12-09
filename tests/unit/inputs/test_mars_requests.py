@@ -24,8 +24,7 @@ from anemoi.inference.config.run import RunConfiguration
 from anemoi.inference.inputs.fdb import FDBInput
 from anemoi.inference.inputs.mars import MarsInput
 from anemoi.inference.runners import create_runner
-from anemoi.inference.testing import fake_checkpoints
-from anemoi.inference.testing import files_for_tests
+from anemoi.inference.testing import fake_checkpoints, files_for_tests
 
 DATASET = "data"
 VARIABLES = ["2t", "10u"]

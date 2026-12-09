@@ -18,9 +18,7 @@ import sys
 import warnings
 from collections.abc import Generator
 from functools import cached_property
-from typing import TYPE_CHECKING
-from typing import Any
-from typing import Union
+from typing import TYPE_CHECKING, Any, Union
 
 import numpy as np
 from anemoi.transform.variables import Variable
@@ -29,8 +27,7 @@ from anemoi.utils.dates import frequency_to_timedelta as to_timedelta
 from anemoi.utils.logs import OnceLogger
 from anemoi.utils.timer import Timer
 from earthkit.data.utils.dates import to_datetime
-from pydantic import BaseModel
-from pydantic import ConfigDict
+from pydantic import BaseModel, ConfigDict
 
 from anemoi.inference.config.run import RunConfiguration
 from anemoi.inference.config.utils import input_types_config, multi_datasets_config
@@ -46,11 +43,7 @@ from anemoi.inference.post_processors import create_post_processor
 from anemoi.inference.pre_processors import create_pre_processor
 from anemoi.inference.processor import Processor
 from anemoi.inference.tensors import TensorHandler
-from anemoi.inference.types import DataRequest
-from anemoi.inference.types import Date
-from anemoi.inference.types import FloatArray
-from anemoi.inference.types import InputKind
-from anemoi.inference.types import State
+from anemoi.inference.types import DataRequest, Date, FloatArray, InputKind, State
 
 from .checkpoint import Checkpoint
 from .context import Context
