@@ -35,15 +35,11 @@ from earthkit.data.utils.dates import to_datetime
 
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
-from anemoi.inference.provenance import PARTIAL_SUFFIX
-from anemoi.inference.provenance import OutputManifest
-from anemoi.inference.types import Date
-from anemoi.inference.types import FloatArray
-from anemoi.inference.types import State
+from anemoi.inference.provenance import PARTIAL_SUFFIX, OutputManifest
+from anemoi.inference.types import Date, FloatArray, State
 from anemoi.inference.utils.templating import render_template
 
-from ..decorators import format_dataset_name
-from ..decorators import main_argument
+from ..decorators import format_dataset_name, main_argument
 from ..input import Input
 from . import input_registry
 
