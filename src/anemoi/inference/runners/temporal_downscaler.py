@@ -360,7 +360,7 @@ class TemporalDownscalerMultiOutRunner(Runner):
                         handler.trace.write_output_tensor(
                             date,
                             s,
-                            output[s],
+                            output[s].cpu().numpy(),
                             handler.metadata.output_tensor_index_to_variable,
                             self.checkpoint.timestep,
                         )
@@ -373,6 +373,6 @@ class TemporalDownscalerMultiOutRunner(Runner):
                             ]
 
                     if self.verbosity > 0:
-                        handler._print_output_tensor("Output tensor", output)
+                        handler._print_output_tensor(f"[{s}] Output tensor", output[s].cpu().numpy())
 
                 yield new_states
