@@ -13,8 +13,7 @@ from typing import Any
 
 import earthkit.data as ekd
 
-from . import IndexTemplateProvider
-from . import template_provider_registry
+from . import IndexTemplateProvider, template_provider_registry
 from .manager import TemplateManager
 
 LOG = logging.getLogger(__name__)
@@ -40,4 +39,4 @@ class SamplesTemplates(IndexTemplateProvider):
             return None
 
         LOG.debug(f"Loading sample file: {template}")
-        return ekd.from_source("file", template)[0]
+        return ekd.from_source("file", template).to_fieldlist()[0]

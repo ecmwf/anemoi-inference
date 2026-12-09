@@ -19,10 +19,7 @@ import numpy as np
 from anemoi.inference.config.utils import multi_datasets_config
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
-from anemoi.inference.types import Date
-from anemoi.inference.types import FloatArray
-from anemoi.inference.types import ProcessorConfig
-from anemoi.inference.types import State
+from anemoi.inference.types import Date, FloatArray, ProcessorConfig, State
 
 from ..input import Input
 from . import input_registry
@@ -79,9 +76,10 @@ class DatasetInput(Input):
                 ),
             )
 
-        if grid_indices is None and "grid_indices" in self.metadata._supporting_arrays:
-            grid_indices = self.metadata.load_supporting_array("grid_indices")
-            if context.verbosity > 0:
+        if grid_indices is None:
+            # getattr so unit tests don't need _grid_indices in their metadata mocks
+            grid_indices = getattr(metadata, "_grid_indices", None)
+            if context.verbosity > 0 and grid_indices is not None:
                 LOG.info(
                     "Loading supporting array `grid_indices` from checkpoint, \
                     the input grid will be reduced accordingly."

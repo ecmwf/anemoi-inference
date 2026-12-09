@@ -13,24 +13,17 @@ import logging
 from collections import defaultdict
 from io import IOBase
 from pathlib import Path
-from typing import Any
-from typing import Literal
+from typing import Any, Literal
 
 import earthkit.data as ekd
 import numpy as np
 
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
-from anemoi.inference.types import DataRequest
-from anemoi.inference.types import FloatArray
-from anemoi.inference.types import ProcessorConfig
+from anemoi.inference.types import DataRequest, FloatArray, ProcessorConfig
 
-from ..decorators import ensure_path
-from ..decorators import format_dataset_name
-from ..decorators import main_argument
-from ..decorators import supports_parallel_output
-from ..grib.encoding import GribWriter
-from ..grib.encoding import check_encoding
+from ..decorators import ensure_path, format_dataset_name, main_argument, supports_parallel_output
+from ..grib.encoding import GribWriter, check_encoding
 from ..types import OutputVariableConfigUnion
 from . import output_registry
 from .grib import BaseGribOutput
@@ -228,20 +221,6 @@ class GribIoOutput(BaseGribOutput):
         **keys : Dict[str, Any]
             Additional keys for the message.
         """
-        # Make sure `name` is not in the keys, otherwise grib_encoding will fail
-        if template is not None and template.metadata("name", default=None) is not None:
-            # We cannot clear the metadata...
-            class Dummy:
-                def __init__(self, template: ekd.Field) -> None:
-                    self.template = template
-                    self.handle = template.handle
-
-                def __repr__(self) -> str:
-                    return f"Dummy({self.template})"
-
-            template = Dummy(template)
-
-        # LOG.info("Writing message to %s %s", template, keys)
         try:
             self.collect_archive_requests(
                 self.output.write(
@@ -251,7 +230,6 @@ class GribIoOutput(BaseGribOutput):
                     check_nans=self.context.allow_nans,
                     missing_value=self.missing_value,
                 ),
-                template,
                 **keys,
             )
         except Exception as e:
@@ -265,15 +243,13 @@ class GribIoOutput(BaseGribOutput):
                 LOG.error("Message contains NaNs (%s, %s) (allow_nans=%s)", keys, template, self.context.allow_nans)
             raise
 
-    def collect_archive_requests(self, written: tuple, template: object, **keys: Any) -> None:
+    def collect_archive_requests(self, written: tuple, **keys: Any) -> None:
         """Collect archive requests.
 
         Parameters
         ----------
         written : tuple
             The written tuple.
-        template : object
-            The template object.
         **keys : Any
             Additional keys for the archive requests.
         """

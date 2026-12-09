@@ -14,9 +14,7 @@ import earthkit.data as ekd
 
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
-from anemoi.inference.types import Date
-from anemoi.inference.types import ProcessorConfig
-from anemoi.inference.types import State
+from anemoi.inference.types import Date, ProcessorConfig, State
 
 from . import input_registry
 from .grib import GribInput
@@ -102,5 +100,5 @@ class FDBInput(GribInput):
 
         LOG.debug("FDB requests: %s", requests)
         sources = [ekd.from_source("fdb", request, stream=False, **self.configs) for request in requests]
-        ds = ekd.from_source("multi", sources)
+        ds = ekd.from_source("multi", sources).to_fieldlist()
         return ds

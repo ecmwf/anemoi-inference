@@ -13,14 +13,12 @@ from datetime import datetime
 from typing import Any
 
 import earthkit.data as ekd
+from earthkit.data import concat
 from earthkit.data.utils.dates import to_datetime
 
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
-from anemoi.inference.types import DataRequest
-from anemoi.inference.types import Date
-from anemoi.inference.types import ProcessorConfig
-from anemoi.inference.types import State
+from anemoi.inference.types import DataRequest, Date, ProcessorConfig, State
 
 from . import input_registry
 from .grib import GribInput
@@ -69,7 +67,7 @@ def retrieve(
 
     pproc = postproc(grid, area)
 
-    result = ekd.from_source("empty")
+    result = ekd.from_source("empty").to_fieldlist()
     for r in requests:
         if isinstance(dataset, str):
             d = dataset
@@ -100,7 +98,7 @@ def retrieve(
 
         LOG.debug("%s", _(r))
 
-        result += ekd.from_source("cds", d, r)
+        result = concat(result, ekd.from_source("cds", d, r).to_fieldlist())
 
     return result
 

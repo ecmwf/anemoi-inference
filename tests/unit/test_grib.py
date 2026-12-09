@@ -10,31 +10,22 @@
 
 import numpy as np
 import pytest
-from earthkit.data.readers.grib.codes import GribCodesHandle
-from earthkit.data.utils.dates import to_datetime
-from earthkit.data.utils.dates import to_timedelta
+from earthkit.data.utils.dates import to_datetime, to_timedelta
 
-from anemoi.inference.grib.encoding import encode_message
-from anemoi.inference.grib.encoding import grib_keys
-from anemoi.inference.grib.encoding import render_template
-from anemoi.inference.testing.variables import tp
-from anemoi.inference.testing.variables import w_100
-from anemoi.inference.testing.variables import z
+from anemoi.inference.grib.encoding import encode_message, grib_keys, render_template
+from anemoi.inference.testing.variables import tp, w_100, z
 
 
 def _make_template(missing_value=9999):
-    """Create a minimal GRIB2 template handle from eccodes samples."""
+    """Create a minimal GRIB2 template field from eccodes samples."""
+    import earthkit.data as ekd
     import eccodes
 
     raw = eccodes.codes_grib_new_from_samples("regular_ll_pl_grib2")
     eccodes.codes_set(raw, "missingValue", missing_value)
-    handle = GribCodesHandle(raw, None, None)
-
-    class _Template:
-        def __init__(self, h):
-            self.handle = h
-
-    return _Template(handle)
+    message = eccodes.codes_get_message(raw)
+    eccodes.codes_release(raw)
+    return ekd.from_source("memory", message).to_fieldlist()[0]
 
 
 def _read_values(handle):
@@ -55,7 +46,7 @@ def test_encode_message_nan_becomes_bitmap(missing_value, expect_bitmap):
     """NaN values should be encoded as bitmap-missing, not as real data."""
 
     template = _make_template(missing_value=missing_value)
-    ndp = template.handle.get("numberOfDataPoints")
+    ndp = template.get("metadata.numberOfDataPoints")
 
     values = np.full(ndp, 8500.0)
     values[0] = np.nan  # one NaN that should become bitmap-missing
@@ -82,7 +73,7 @@ def test_encode_message_default_missing_value_is_negative_sentinel():
     """Default missing_value (-9999) avoids collision with physically valid geophysical values."""
 
     template = _make_template(missing_value=-9999)
-    ndp = template.handle.get("numberOfDataPoints")
+    ndp = template.get("metadata.numberOfDataPoints")
 
     values = np.full(ndp, 8500.0)
     values[0] = np.nan
@@ -108,7 +99,7 @@ def test_encode_message_missing_value_collision():
     """
 
     template = _make_template(missing_value=9999)
-    ndp = template.handle.get("numberOfDataPoints")
+    ndp = template.get("metadata.numberOfDataPoints")
 
     values = np.full(ndp, 8500.0)
     values[0] = np.nan  # intended missing
@@ -133,7 +124,7 @@ def test_encode_message_negative_sentinel_no_collision():
 
     NEGATIVE_SENTINEL = -9999
     template = _make_template(missing_value=NEGATIVE_SENTINEL)
-    ndp = template.handle.get("numberOfDataPoints")
+    ndp = template.get("metadata.numberOfDataPoints")
 
     values = np.full(ndp, 8500.0)
     values[0] = np.nan  # intended missing

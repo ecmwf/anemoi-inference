@@ -12,13 +12,10 @@ from __future__ import annotations
 import datetime
 import logging
 from pathlib import Path
-from typing import Any
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
-from pydantic import Field
-from pydantic import FilePath
-from pydantic import field_validator
+from pydantic import Field, FilePath, field_validator
 
 from anemoi.inference.types import ProcessorConfig
 
@@ -78,6 +75,11 @@ class RunConfiguration(Configuration):
     """Seed value to pass to `torch.manual_seed()` before running the model.
     If not provided, PyTorch's default random seed is used.
     The seed is logged at start-up.
+    """
+
+    deterministic: bool = False
+    """If True, run the model with deterministic algorithms only, so that each run gives the same output.
+    If `seed` is not provided, the seed is 42.
     """
 
     allow_nans: bool | None = None

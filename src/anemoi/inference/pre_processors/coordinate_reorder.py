@@ -9,19 +9,14 @@
 
 
 import logging
-from collections import defaultdict
-from collections import deque
+from collections import defaultdict, deque
 
 import numpy as np
-from anemoi.transform.fields import new_field_from_latitudes_longitudes
-from anemoi.transform.fields import new_field_from_numpy
-from anemoi.transform.fields import new_fieldlist_from_list
+from anemoi.transform.fields import new_field_from_latitudes_longitudes, new_field_from_numpy, new_fieldlist_from_list
 
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
-from anemoi.inference.types import FloatArray
-from anemoi.inference.types import IntArray
-from anemoi.inference.types import State
+from anemoi.inference.types import FloatArray, IntArray, State
 
 from ..processor import Processor
 from . import pre_processor_registry
@@ -288,7 +283,7 @@ class CoordinateReorder(Processor):
             data = field.to_numpy()[..., perm]
             # Rebuild as an earthkit array field: set the reordered data, then the
             # reordered geography so the field's grid points stay consistent with
-            # its values (e.g. for downstream ``grid_points()``/``to_latlon()``).
+            # its values (e.g. for downstream ``geography.latlons()``).
             new_field = new_field_from_numpy(data, template=field)
             new_field = new_field_from_latitudes_longitudes(new_field, new_lat, new_lon)
             result.append(new_field)

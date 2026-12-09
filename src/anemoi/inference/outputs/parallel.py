@@ -13,13 +13,10 @@ import math
 import multiprocessing as mp
 import os
 import traceback
-from collections.abc import Callable
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from enum import Enum
 from functools import cache
-from typing import Any
-from typing import Literal
-from typing import get_args
+from typing import Any, Literal, get_args
 
 from anemoi.transform.variables import Variable
 
@@ -27,9 +24,9 @@ from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
 from anemoi.inference.types import State
 
+from ..grib import grib_handle
 from ..output import Output
-from . import create_output
-from . import output_registry
+from . import create_output, output_registry
 
 LOG = logging.getLogger(__name__)
 
@@ -85,7 +82,7 @@ def _template_message_bytes(field: Any) -> bytes:
     import numpy as np
 
     try:
-        handle = field.handle.clone()
+        handle = grib_handle(field).clone()
         bpv = handle.get("bitsPerValue")
         n = int(handle.get("numberOfDataPoints"))
         handle.set_values(np.zeros(n))
@@ -139,7 +136,7 @@ def _deserialise_grib_templates(bytes_templates: dict[str, bytes]) -> dict[str, 
     result: dict[str, Any] = {}
     for name, msg in bytes_templates.items():
         try:
-            result[name] = ekd.from_source("memory", msg)[0]
+            result[name] = ekd.from_source("memory", msg).to_fieldlist()[0]
         except Exception as e:
             LOG.warning("Could not reconstruct GRIB template for '%s' from bytes: %s", name, e)
     return result

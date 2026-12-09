@@ -15,8 +15,7 @@ from typing import Any
 
 import earthkit.data as ekd
 
-from . import IndexTemplateProvider
-from . import template_provider_registry
+from . import IndexTemplateProvider, template_provider_registry
 from .manager import TemplateManager
 
 LOG = logging.getLogger(__name__)
@@ -41,4 +40,4 @@ class BuiltinTemplates(IndexTemplateProvider):
 
     def load_template(self, grib: str, lookup: dict[str, Any]) -> ekd.Field | None:
         template = zlib.decompress(base64.b64decode(grib))
-        return ekd.from_source("memory", template)[0]
+        return ekd.from_source("memory", template).to_fieldlist()[0]
