@@ -136,6 +136,10 @@ class SimpleMockModel(torch.nn.Module):
             richer_batch = isinstance(batch, dict) and "values" in batch
 
             if richer_batch:
+                assert target_template is not None, "richer-batch input requires a target_template"
+                if dataset not in target_template:
+                    # As in anemoi-models, only the datasets in the target template are decoded
+                    continue
                 input_tensor = batch["values"]
                 time_dim = batch["layout"].index("time")  # get time dim from the layout
             else:
@@ -164,7 +168,6 @@ class SimpleMockModel(torch.nn.Module):
                 ]
 
             if richer_batch:
-                assert target_template is not None, "richer-batch input requires a target_template"
                 target_template_keys = ("variables", "layout", "latitudes", "longitudes")
                 outputs[dataset] = {
                     "values": output_tensor,
