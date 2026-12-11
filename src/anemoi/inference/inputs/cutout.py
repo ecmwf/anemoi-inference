@@ -334,7 +334,7 @@ class Cutout(Input):
 
             combined_fields = _mask_and_combine_states(combined_fields, source_state, source_mask, source_state.keys())
 
-        current_state["fields"] |= combined_fields
+        current_state = {**current_state, "fields": combined_fields}
         current_state = self.pre_process(current_state)
 
         current_state["_input"] = self

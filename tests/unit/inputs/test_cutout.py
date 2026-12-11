@@ -146,3 +146,27 @@ def test_cutout_with_array(runner: tuple[Runner, Metadata]):
 
     assert not all(input_state["_mask"]["global"][slice(0, 10)])
     assert all(input_state["_mask"]["global"][slice(15, None)])
+
+
+@fake_checkpoints
+def test_cutout_load_forcings_state_does_not_modify_current_state(runner: tuple[Runner, Metadata]):
+    from anemoi.inference.inputs.cutout import Cutout
+
+    runner, metadata = runner
+    cutout_config = [
+        {"lam": {"mask": slice(0, 10), "dummy": {}}},
+        {"global": {"mask": slice(10, 25), "dummy": {}}},
+    ]
+    cutout_input = Cutout(runner, metadata, variables=["2t"], sources=cutout_config)
+    date = datetime.datetime.fromisoformat("2020-01-01T00:00")
+    current_state = {
+        "date": date,
+        "latitudes": np.zeros(25),
+        "longitudes": np.zeros(25),
+        "fields": {"10u": np.zeros(25)},
+    }
+    forcings_state = cutout_input.load_forcings_state(dates=[date], current_state=current_state)
+
+    assert list(current_state["fields"]) == ["10u"]
+    assert list(forcings_state["fields"]) == ["2t"]
+    assert forcings_state["fields"]["2t"].shape == (1, 25)
