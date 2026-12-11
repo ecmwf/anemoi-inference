@@ -8,7 +8,9 @@
 # nor does it submit to any jurisdiction.
 
 import datetime
+import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -1005,21 +1007,43 @@ class TestParallelOutputWorkerTimeout:
         process.terminate.assert_called_once_with()
 
 
-def test_unclosed_writers_do_not_block_exit(tmp_path):
-    """A run that fails before close() must still exit, not wait on its writers forever."""
+@pytest.mark.parametrize("in_child", [False, True], ids=["main", "mp-child"])
+def test_unclosed_writers_do_not_block_exit(tmp_path, in_child):
+    """A run that fails before close() must still exit, not wait on its writers forever.
+
+    The writers are stopped with a large state queued, so the queue feeder thread is stuck on a full pipe.
+    The mp-child case is the manual cluster, where the process exits without running atexit handlers.
+    """
     script = f"""
+import multiprocessing as mp, os, signal
 from unittest.mock import MagicMock
 import numpy as np
 from anemoi.inference.outputs.parallel import ParallelOutput
 
-context, metadata = MagicMock(output_frequency=None), MagicMock(typed_variables={{}})
-output = ParallelOutput(context, metadata, output={{"printer": {{"path": {str(tmp_path / "out.txt")!r}}}}}, num_writers=2)
-output.open({{"fields": {{"a": np.zeros(1), "b": np.zeros(1)}}, "date": "2020-01-01"}})
-raise RuntimeError("failure before close")
+def run():
+    context, metadata = MagicMock(output_frequency=None), MagicMock(typed_variables={{}})
+    output = ParallelOutput(context, metadata, output={{"printer": {{"path": {str(tmp_path / "out.txt")!r}}}}}, num_writers=2)
+    output.open({{"fields": {{"a": np.zeros(1), "b": np.zeros(1)}}, "date": "2020-01-01"}})
+    for process in output._processes:
+        os.kill(process.pid, signal.SIGSTOP)
+    output.write_state({{"fields": {{"a": np.zeros(500_000), "b": np.zeros(500_000)}}, "date": "2020-01-01"}})
+    raise RuntimeError("failure before close")
+
+if {in_child}:
+    child = mp.get_context("fork").Process(target=run)
+    child.start()
+    child.join()
+    raise SystemExit(child.exitcode)
+run()
 """
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
-    assert result.returncode == 1
-    assert "failure before close" in result.stderr
+    proc = subprocess.Popen([sys.executable, "-c", script], stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        _, stderr = proc.communicate(timeout=60)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)  # also the stopped writers, so a failure leaves nothing behind
+        raise
+    assert proc.returncode == 1
+    assert "failure before close" in stderr
 
 
 class TestParallelOutputChunkStrategy:
