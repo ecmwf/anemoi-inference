@@ -12,8 +12,10 @@ import numpy as np
 from pytest_mock import MockerFixture
 
 from anemoi.inference.metadata import Metadata
+from anemoi.inference.post_processors.accumulate import Accumulate
 from anemoi.inference.post_processors.assign import AssignMask
 from anemoi.inference.post_processors.extract import ExtractMask, ExtractSlice
+from anemoi.inference.post_processors.undo_coordinate_reorder import UndoCoordinateReorder
 from anemoi.inference.types import State
 
 
@@ -143,3 +145,18 @@ def test_extract_slice(
     for field in new_state["fields"]:
         assert new_state["fields"][field].shape[0] == 25
         assert np.all(new_state["fields"][field] == state["fields"][field][extract_slice])
+
+
+def test_processors_do_not_modify_input_fields(mocker: MockerFixture, state: State):
+    """Tee outputs share the state, so a post-processor must not change the caller's fields."""
+    metadata = cast(Metadata, mocker.MagicMock())
+    state["_coordinate_reorder"] = {"permutation": np.arange(len(state["latitudes"]))[::-1]}
+    state["start_steps"] = {}
+    fields = state["fields"].copy()
+    for processor in (
+        Accumulate(mocker.MagicMock(), metadata, accumulations=["2t"]),
+        UndoCoordinateReorder(mocker.MagicMock(), metadata),
+    ):
+        processor.process(state)
+        assert all(state["fields"][name] is value for name, value in fields.items())
+    assert state["start_steps"] == {}

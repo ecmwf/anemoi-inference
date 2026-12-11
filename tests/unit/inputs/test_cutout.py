@@ -116,6 +116,12 @@ def test_cutout_with_slice(runner: tuple[Runner, Metadata]):
     assert not all(input_state["_mask"]["global"][slice(0, 10)])
     assert all(input_state["_mask"]["global"][slice(10, None)])
 
+    # forcings are returned in a new state, the state passed in is left alone
+    current_state = {**input_state, "fields": {}}
+    forcings_state = cutout_input.load_forcings_state(dates=[input_state["date"]], current_state=current_state)
+    assert current_state["fields"] == {}
+    assert forcings_state["fields"]["2t"].shape == (1, 25)
+
 
 @fake_checkpoints
 def test_cutout_with_array(runner: tuple[Runner, Metadata]):
