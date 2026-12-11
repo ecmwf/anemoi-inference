@@ -74,7 +74,7 @@ class Accumulate(Processor):
         """
         state = state.copy()
         state["fields"] = state["fields"].copy()
-        state.setdefault("start_steps", {})
+        state["start_steps"] = dict(state.get("start_steps", {}))
         for accumulation in self.accumulations:
             if accumulation in state["fields"]:
                 if accumulation not in self.accumulators:

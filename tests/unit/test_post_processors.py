@@ -151,6 +151,7 @@ def test_processors_do_not_modify_input_fields(mocker: MockerFixture, state: Sta
     """Tee outputs share the state, so a post-processor must not change the caller's fields."""
     metadata = cast(Metadata, mocker.MagicMock())
     state["_coordinate_reorder"] = {"permutation": np.arange(len(state["latitudes"]))[::-1]}
+    state["start_steps"] = {}
     fields = state["fields"].copy()
     for processor in (
         Accumulate(mocker.MagicMock(), metadata, accumulations=["2t"]),
@@ -158,3 +159,4 @@ def test_processors_do_not_modify_input_fields(mocker: MockerFixture, state: Sta
     ):
         processor.process(state)
         assert all(state["fields"][name] is value for name, value in fields.items())
+    assert state["start_steps"] == {}
