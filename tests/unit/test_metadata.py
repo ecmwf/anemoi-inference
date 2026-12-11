@@ -193,6 +193,31 @@ def test_open_dataset_args_kwargs_removes_unsupported_keys_multi_dataset():
     assert kwargs.get("end") == 2022
 
 
+def test_open_dataset_args_kwargs_keeps_dots_in_names():
+    """Test that only dataset paths are reduced to their names when not using the original paths."""
+    model_metadata = mock_load_metadata("unit/checkpoints/atmos.json", supporting_arrays=False)
+    model_metadata["config"]["dataloader"] = {
+        "training": {
+            "dataset": {
+                "cutout": [
+                    {"dataset": "/data/lam-v1.0.zarr"},
+                    {"dataset": "global-v1.0", "select": ["2t", "tp_0.5"]},
+                ]
+            }
+        }
+    }
+
+    metadata = MetadataFactory(model_metadata)
+    args, kwargs = metadata.open_dataset_args_kwargs(use_original_paths=False, from_dataloader="training")
+
+    assert kwargs["dataset"] == {
+        "cutout": [
+            {"dataset": "lam-v1.0"},
+            {"dataset": "global-v1.0", "select": ["2t", "tp_0.5"]},
+        ]
+    }
+
+
 @pytest.mark.parametrize(
     "typed_variables, field_metadata, expected_name",
     [

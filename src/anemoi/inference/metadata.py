@@ -54,7 +54,7 @@ VARIABLE_CATEGORIES = {
 
 
 def _remove_full_paths(x: Any) -> Any:
-    """Remove full paths from the given data structure.
+    """Reduce dataset paths in the given data structure to their names.
 
     Parameters
     ----------
@@ -64,14 +64,16 @@ def _remove_full_paths(x: Any) -> Any:
     Returns
     -------
     Any
-        The processed data structure with full paths removed.
+        The processed data structure with dataset paths reduced to their names.
     """
     if isinstance(x, dict):
         return {k: _remove_full_paths(v) for k, v in x.items()}
     if isinstance(x, list):
         return [_remove_full_paths(v) for v in x]
     if isinstance(x, str):
-        return os.path.splitext(os.path.basename(x))[0]
+        name, ext = os.path.splitext(os.path.basename(x.rstrip("/")))
+        if ext in (".zarr", ".zip", ".vz"):
+            return name
     return x
 
 
