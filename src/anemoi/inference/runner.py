@@ -781,6 +781,7 @@ class Runner(Context):
 
     def processed_states(
         self,
+        *,
         input_states: dict[str, State],
         initial_states: dict[str, State],
         lead_time: str | int | datetime.timedelta,
@@ -831,7 +832,9 @@ class Runner(Context):
         self.time_step = self.checkpoint.timestep
 
         input_states, initial_states = self.create_input_states()
-        with closing(self.processed_states(input_states, initial_states, lead_time)) as processed:
+        with closing(
+            self.processed_states(input_states=input_states, initial_states=initial_states, lead_time=lead_time)
+        ) as processed:
             for dataset, state in next(processed).items():
                 self.outputs[dataset].open(state)
 

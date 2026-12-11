@@ -80,7 +80,10 @@ def test_processed_states_yield_what_execute_writes(config_name: str) -> None:
     assert written[0]["step"] == datetime.timedelta(0)
 
     runner = create_runner(config)
-    states = runner.processed_states(*runner.create_input_states(), config.lead_time)
+    input_states, initial_states = runner.create_input_states()
+    states = runner.processed_states(
+        input_states=input_states, initial_states=initial_states, lead_time=config.lead_time
+    )
     yielded = [_snapshot(state) for step in states for state in step.values()]
     assert len(yielded) == len(written)
     for got, expected in zip(yielded, written):
@@ -93,7 +96,10 @@ def test_processed_states_yield_what_execute_writes(config_name: str) -> None:
     runner = create_runner(config)
     completed = []
     runner.complete_forecast_hook = lambda: completed.append(True)
-    states = runner.processed_states(*runner.create_input_states(), config.lead_time)
+    input_states, initial_states = runner.create_input_states()
+    states = runner.processed_states(
+        input_states=input_states, initial_states=initial_states, lead_time=config.lead_time
+    )
     next(states)
     next(states)
     states.close()
