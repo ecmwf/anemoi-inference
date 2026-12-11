@@ -98,3 +98,29 @@ def test_processed_states_yield_what_execute_writes(config_name: str) -> None:
     next(states)
     states.close()
     assert completed == [True]
+
+
+class _FailingRecorder(_Recorder):
+    def write_state(self, state):
+        raise RuntimeError("write_state failed")
+
+
+@fake_checkpoints
+def test_execute_completes_forecast_before_output_error_propagates() -> None:
+    config = RunConfiguration.load(
+        files_for_tests("unit/configs/simple.yaml"),
+        overrides=dict(runner="forecaster", device="cpu", input="dummy"),
+    )
+
+    runner = create_runner(config)
+    events = []
+    runner.outputs = {
+        dataset: _FailingRecorder(runner, output.metadata, events) for dataset, output in runner.outputs.items()
+    }
+    runner.complete_forecast_hook = lambda: events.append(("complete", None))
+    try:
+        runner.execute()
+    except RuntimeError:
+        events.append(("caught", None))
+
+    assert [kind for kind, _ in events][-2:] == ["complete", "caught"]

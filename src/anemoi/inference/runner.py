@@ -16,6 +16,7 @@ import os
 import sys
 import warnings
 from collections.abc import Generator
+from contextlib import closing
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Literal, Union
 
@@ -830,17 +831,16 @@ class Runner(Context):
         self.time_step = self.checkpoint.timestep
 
         input_states, initial_states = self.create_input_states()
-        processed = self.processed_states(input_states, initial_states, lead_time)
+        with closing(self.processed_states(input_states, initial_states, lead_time)) as processed:
+            for dataset, state in next(processed).items():
+                self.outputs[dataset].open(state)
 
-        for dataset, state in next(processed).items():
-            self.outputs[dataset].open(state)
+                LOG.info(f"[{dataset}] write_initial_state: {self.outputs[dataset]}")
+                self.outputs[dataset].write_initial_state(state)
 
-            LOG.info(f"[{dataset}] write_initial_state: {self.outputs[dataset]}")
-            self.outputs[dataset].write_initial_state(state)
-
-        for states in processed:
-            for dataset, state in states.items():
-                self.outputs[dataset].write_state(state)
+            for states in processed:
+                for dataset, state in states.items():
+                    self.outputs[dataset].write_state(state)
 
         for output in self.outputs.values():
             output.close()
