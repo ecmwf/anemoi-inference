@@ -180,8 +180,8 @@ class NetCDFOutput(Output):
         compression = {}  # dict(zlib=False, complevel=0)
 
         # The grid is taken from the first written state, after this output's post-processors
-        if "values" not in self.ncfile.dimensions:
-            with LOCK:
+        with LOCK:
+            if "values" not in self.ncfile.dimensions:
                 self.values_dim = self.ncfile.createDimension("values", values)
 
                 self.lat_var = self.ncfile.createVariable("latitude", self.float_size, ("values",), **compression)
