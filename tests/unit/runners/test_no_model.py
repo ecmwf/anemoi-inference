@@ -12,6 +12,7 @@ from collections.abc import Callable, Generator
 from typing import Any
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 
 from anemoi.inference.config.run import RunConfiguration
@@ -62,3 +63,40 @@ def test_no_model_runner_execute_outputs(
         runner.execute()
 
     assert steps == 2
+
+
+ACC = {"accumulate_from_start_of_forecast": {"accumulations": ["2t"]}}
+
+
+@pytest.mark.parametrize(
+    ("output", "write_initial_state", "written"),
+    [
+        (lambda d: {"tee": {"outputs": [{"raw": {"dir": d}}], "post_processors": [ACC]}}, True, [0, 1, 2]),
+        (lambda d: {"raw": {"dir": d, "post_processors": [ACC]}}, False, [1, 2]),
+        (lambda d: {"raw": {"dir": d, "post_processors": [ACC], "output_frequency": "12h"}}, True, [0, 2]),
+    ],
+)
+@fake_checkpoints
+def test_output_post_processors_see_every_step_once(tmp_path, output, write_initial_state, written) -> None:
+    """Output-level post-processors give the same values as top-level ones, whatever is written."""
+
+    def run(name, output, post_processors, write_initial_state):
+        d = tmp_path / name
+        config = RunConfiguration(
+            checkpoint="unit/checkpoints/simple.ckpt",
+            date="2020-01-01",
+            runner="no-model",
+            device="cpu",
+            input="dummy",
+            lead_time="12h",
+            write_initial_state=write_initial_state,
+            output=output(str(d)),
+            post_processors=post_processors,
+        )
+        create_runner(config).execute()
+        return [np.load(f)["field_2t"] for f in sorted(d.glob("*.npz"))]
+
+    expected = run("top", lambda d: {"raw": {"dir": d}}, [ACC], True)
+    actual = run("output", output, [], write_initial_state)
+
+    np.testing.assert_array_equal(actual, [expected[i] for i in written])

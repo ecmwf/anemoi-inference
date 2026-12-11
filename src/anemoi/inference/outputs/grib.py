@@ -250,15 +250,14 @@ class BaseGribOutput(Output):
         # We trust the GribInput class to provide the templates
         # matching the input state
 
+        state = state.copy()
+        state.setdefault("step", datetime.timedelta(0))
+        state = self.post_process(state)
+
         if not self.write_step_zero:
             return
 
-        state = state.copy()
-
         self.reference_date = state["date"]
-        state.setdefault("step", datetime.timedelta(0))
-
-        state = self.post_process(state)  # Ensure post processed
 
         for name in state["fields"].keys():
             if self.skip_variable(name):
