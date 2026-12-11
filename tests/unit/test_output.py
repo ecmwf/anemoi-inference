@@ -8,11 +8,15 @@
 # nor does it submit to any jurisdiction.
 
 
+from datetime import timedelta
+
 import numpy as np
 import pytest
 from anemoi.transform.variables import Variable
 
+from anemoi.inference.output import Output
 from anemoi.inference.outputs.raw import RawOutput
+from anemoi.inference.outputs.tee import TeeOutput
 from anemoi.inference.schemas import OutputVariableConfig
 
 
@@ -111,3 +115,55 @@ def test_output_variables_failure(input_variables, tmp_path, basic_context, basi
         variable_config = OutputVariableConfig(variables=input_variables)
         output = RawOutput(basic_context, basic_metadata, dir=str(tmp_path), variables=variable_config)
         output.write_step(basic_state)
+
+
+class _Recorder(Output):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.written = []
+
+    def write_step(self, state):
+        self.written.append(state["step"])
+
+
+class _Spy:
+    def __init__(self):
+        self.seen = []
+
+    def process(self, state):
+        self.seen.append(state["step"])
+        return state
+
+
+STEPS = [timedelta(hours=h) for h in (0, 6, 12)]
+
+
+@pytest.mark.parametrize(
+    ("tee", "kwargs", "written"),
+    [
+        pytest.param(False, {"write_initial_state": True}, [0, 1, 2], id="all"),
+        pytest.param(False, {"write_initial_state": False}, [1, 2], id="no-initial-state"),
+        pytest.param(False, {"write_initial_state": True, "output_frequency": "12h"}, [0, 2], id="output-frequency"),
+        pytest.param(True, {"write_initial_state": True}, [0, 1, 2], id="tee"),
+    ],
+)
+def test_output_post_processors_see_every_step_once(
+    tee, kwargs, written, mocker, basic_context, basic_metadata, basic_state
+):
+    """An output's post-processors see every step once, whichever steps are written."""
+    spy = _Spy()
+    mocker.patch("anemoi.inference.output.create_post_processor", return_value=spy)
+    if tee:
+        leaf = _Recorder(basic_context, basic_metadata, **kwargs)
+        output = TeeOutput(basic_context, basic_metadata, post_processors=["spy"])
+        output.outputs = [leaf]
+    else:
+        output = leaf = _Recorder(basic_context, basic_metadata, post_processors=["spy"], **kwargs)
+
+    output.open({**basic_state, "step": STEPS[0]})
+    output.write_initial_state({**basic_state, "step": STEPS[0]})
+    for step in STEPS[1:]:
+        output.write_state({**basic_state, "step": step})
+
+    assert spy.seen == STEPS
+    assert leaf.written == [STEPS[i] for i in written]

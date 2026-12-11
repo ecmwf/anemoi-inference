@@ -148,6 +148,7 @@ def check_with_xarray(
     check_accum: str | None = None,
     check_nans=False,
     expected_time: int | None = None,
+    expected_grid_points: int | None = None,
     **kwargs,
 ) -> None:
     LOG.info(f"Checking file: {file}")
@@ -162,6 +163,11 @@ def check_with_xarray(
 
     if expected_time is not None:
         assert len(ds.time) == expected_time, f"Expected {expected_time} time steps, but found {len(ds.time)}."
+
+    if expected_grid_points is not None:
+        assert len(ds.latitude) == len(ds.longitude) == expected_grid_points, (
+            f"Expected {expected_grid_points} grid points, but found {len(ds.latitude)}."
+        )
 
     # lat and lon are variables in the file, but they are not variables of the model so skip them
     skip = {"latitude", "longitude"}
