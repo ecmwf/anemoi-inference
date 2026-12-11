@@ -149,7 +149,7 @@ def _abort_writers(processes: list[mp.Process], queues: list[mp.Queue]) -> None:
     for queue in queues:
         queue.cancel_join_thread()
     for process in processes:
-        process.terminate()
+        process.kill()
         process.join()
 
 
@@ -567,6 +567,9 @@ class ParallelOutput(Output):
         self._processes: list[mp.Process] = []
         self._queues: list[mp.Queue] = []
 
+        # If close() is never called (e.g. the run failed), kill the writers before multiprocessing joins them at exit.
+        self._abort_finalizer = Finalize(self, _abort_writers, args=(self._processes, self._queues), exitpriority=0)
+
         ctx = mp.get_context("fork")
         for _ in range(self.num_writers):
             # Use a bounded queue to prevent unlimited memory growth if the writers can't keep up with the main process
@@ -582,9 +585,6 @@ class ParallelOutput(Output):
             )
             process.start()
             self._processes.append(process)
-
-        # If close() is never called (e.g. the run failed), kill the writers before multiprocessing joins them at exit.
-        self._abort_finalizer = Finalize(self, _abort_writers, args=(self._processes, self._queues), exitpriority=0)
 
         LOG.info("ParallelOutput: spawned %d writer processes", self.num_writers)
 
@@ -643,7 +643,6 @@ class ParallelOutput(Output):
         beyond the timeout (which should not happen under normal conditions).
         """
         self._writers_running = False
-        self._abort_finalizer.cancel()
         LOG.info("ParallelOutput: shutting down writers...")
 
         # Send the shutdown signal to each writer.
@@ -672,6 +671,7 @@ class ParallelOutput(Output):
                 process.join()
                 forcibly_terminated = True
 
+        self._abort_finalizer.cancel()
         LOG.info("ParallelOutput: all writers terminated.")
         if forcibly_terminated:
             raise RuntimeError(

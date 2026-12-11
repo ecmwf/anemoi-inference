@@ -1018,7 +1018,8 @@ output.open({{"fields": {{"a": np.zeros(1), "b": np.zeros(1)}}, "date": "2020-01
 raise RuntimeError("failure before close")
 """
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
-    assert result.returncode == 1 and "failure before close" in result.stderr
+    assert result.returncode == 1
+    assert "failure before close" in result.stderr
 
 
 class TestParallelOutputChunkStrategy:
