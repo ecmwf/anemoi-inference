@@ -131,8 +131,9 @@ class Output(ABC):
             The initial state to write.
         """
         state.setdefault("step", datetime.timedelta(0))
+        state = self.post_process(state)
         if self.write_step_zero:
-            self.write_step(self.post_process(state))
+            self.write_step(state)
 
     def write_state(self, state: State) -> None:
         """Write the state.
@@ -143,11 +144,12 @@ class Output(ABC):
             The state to write.
         """
         step = state["step"]
+        state = self.post_process(state)
         if self.output_frequency is not None:
             if (step % self.output_frequency).total_seconds() != 0:
                 return
 
-        return self.write_step(self.post_process(state))
+        return self.write_step(state)
 
     @classmethod
     def reduce(cls, state: State) -> State:

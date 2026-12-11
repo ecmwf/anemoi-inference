@@ -119,11 +119,7 @@ class NetCDFOutput(Output):
         with LOCK:
             self.ncfile = Dataset(self.path, "w", format="NETCDF4")
 
-        state = self.post_process(state)
-
         compression = {}  # dict(zlib=False, complevel=0)
-
-        n_values = len(state["latitudes"])
 
         # start date of the forecast
         reference_date = getattr(self.context, "reference_date", None) or state["date"]
@@ -132,7 +128,6 @@ class NetCDFOutput(Output):
         # Dimensions
         with LOCK:
             self.time_dim = self.ncfile.createDimension("time", None)
-            self.values_dim = self.ncfile.createDimension("values", n_values)
 
         # start time of forecast
         # no dimensions, scalar variable
@@ -162,21 +157,6 @@ class NetCDFOutput(Output):
             self.period_var.long_name = "lead time"
             self.period_var.units = "seconds"
 
-        # latitude / longitude
-        # values dimension auxiliary coordinates
-        with LOCK:
-            latitudes = state["latitudes"]
-            self.lat_var = self.ncfile.createVariable("latitude", self.float_size, ("values",), **compression)
-            self.lat_var.standard_name = "latitude"
-            self.lat_var.units = "degrees_north"
-            self.lat_var[:] = latitudes
-
-            longitudes = state["longitudes"]
-            self.lon_var = self.ncfile.createVariable("longitude", self.float_size, ("values",), **compression)
-            self.lon_var.standard_name = "longitude"
-            self.lon_var.units = "degrees_east"
-            self.lon_var[:] = longitudes
-
         # Map each distinct output date to a time index. The index is derived
         # from the date so that a forecast step
         # delivered over several write_step calls - e.g. one chunk per call
@@ -198,6 +178,21 @@ class NetCDFOutput(Output):
         values = len(state["latitudes"])
 
         compression = {}  # dict(zlib=False, complevel=0)
+
+        # The grid is taken from the first written state, after this output's post-processors
+        with LOCK:
+            if "values" not in self.ncfile.dimensions:
+                self.values_dim = self.ncfile.createDimension("values", values)
+
+                self.lat_var = self.ncfile.createVariable("latitude", self.float_size, ("values",), **compression)
+                self.lat_var.standard_name = "latitude"
+                self.lat_var.units = "degrees_north"
+                self.lat_var[:] = state["latitudes"]
+
+                self.lon_var = self.ncfile.createVariable("longitude", self.float_size, ("values",), **compression)
+                self.lon_var.standard_name = "longitude"
+                self.lon_var.units = "degrees_east"
+                self.lon_var[:] = state["longitudes"]
 
         for name in state["fields"].keys():
             if self.skip_variable(name):

@@ -202,6 +202,45 @@
             outputs:
               - netcdf: ${output:}/output.nc2
 
+# the grid of netcdf and zarr comes from the first written state, after a tee's post-processors
+- name: dummy-in-tee-extract-netcdf-out
+  input:
+  output: output.nc
+  checks:
+    - check_with_xarray:
+        check_nans: true
+        expected_grid_points: 10
+  inference_config:
+    write_initial_state: false
+    checkpoint: ${checkpoint:}
+    input: dummy
+    date: '20250101'
+    output:
+      tee:
+        post_processors:
+          - extract_slice: [0, 10]
+        outputs:
+          - netcdf: ${output:}
+
+- name: dummy-in-tee-extract-zarr-out
+  input:
+  output: output.zarr
+  checks:
+    - check_with_xarray:
+        check_nans: true
+        expected_grid_points: 10
+  inference_config:
+    write_initial_state: false
+    checkpoint: ${checkpoint:}
+    input: dummy
+    date: '20250101'
+    output:
+      tee:
+        post_processors:
+          - extract_slice: [0, 10]
+        outputs:
+          - zarr: ${output:}
+
 - name: grib-in-trace
   input: input.grib
   output: trace.txt

@@ -142,6 +142,7 @@ class ZarrOutput(Output):
 
         self._vars = {}
         self.zarr_group: Any = None
+        self.latitude_var: Any = None
         self.time_size = 0
         self.time_indices: dict[datetime.datetime, int] = {}
 
@@ -197,9 +198,6 @@ class ZarrOutput(Output):
         else:
             self.zarr_group = zarr.open_group(self.zarr_store, mode="w")
 
-        state = self.post_process(state)  # make sure state is post-processed
-        values = len(state["latitudes"])
-
         time = 0
 
         self.reference_date = state["date"]
@@ -241,29 +239,6 @@ class ZarrOutput(Output):
             }
         )
 
-        latitudes = state["latitudes"]
-        self.latitude_var = create_zarr_array(
-            self.zarr_group,
-            name="latitude",
-            shape=(values,),
-            dtype=self.float_size,
-            dimensions=("values",),
-            chunks=self.chunks,
-            fill_value=self.missing_value,
-        )
-        self.latitude_var.attrs.update({"units": "degrees_north", "long_name": "latitude"})
-
-        longitudes = state["longitudes"]
-        self.longitude_var = create_zarr_array(
-            self.zarr_group,
-            name="longitude",
-            shape=(values,),
-            dtype=self.float_size,
-            dimensions=("values",),
-            chunks=self.chunks,
-            fill_value=self.missing_value,
-        )
-
         # Map each distinct output date to a time index. The index is derived
         # from the date (not a per-call counter) so that a forecast step
         # delivered over several write_step calls - e.g. one chunk per call
@@ -271,8 +246,6 @@ class ZarrOutput(Output):
         # assigned indices in first-seen order, which matches the sequential
         # write order and makes no assumption about the output cadence.
         self.time_indices: dict[datetime.datetime, int] = {}
-        self.latitude_var[:] = latitudes
-        self.longitude_var[:] = longitudes
 
     def _time_index(self, date: "datetime.datetime") -> int:
         """Return the time-dimension index for a given date.
@@ -358,6 +331,31 @@ class ZarrOutput(Output):
         self.time_array[n] = step.total_seconds()
 
         values = len(state["latitudes"])
+
+        # The grid is taken from the first written state, after this output's post-processors
+        if self.latitude_var is None:
+            self.latitude_var = create_zarr_array(
+                self.zarr_group,
+                name="latitude",
+                shape=(values,),
+                dtype=self.float_size,
+                dimensions=("values",),
+                chunks=self.chunks,
+                fill_value=self.missing_value,
+            )
+            self.latitude_var.attrs.update({"units": "degrees_north", "long_name": "latitude"})
+
+            self.longitude_var = create_zarr_array(
+                self.zarr_group,
+                name="longitude",
+                shape=(values,),
+                dtype=self.float_size,
+                dimensions=("values",),
+                chunks=self.chunks,
+                fill_value=self.missing_value,
+            )
+            self.latitude_var[:] = state["latitudes"]
+            self.longitude_var[:] = state["longitudes"]
 
         for name, value in state["fields"].items():
             if self.skip_variable(name):
