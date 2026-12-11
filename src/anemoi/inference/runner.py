@@ -726,16 +726,7 @@ class Runner(Context):
 
     ###########################################################################################################
     def create_input_states(self) -> tuple[dict[str, State], dict[str, State]]:
-        """Create the input states and the initial states of each dataset, for the reference date.
-
-        The initial states are reduced to the last input step, before the top-level post-processors.
-        Calls `input_states_hook` with the constant forcings states.
-
-        Returns
-        -------
-        tuple[dict[str, State], dict[str, State]]
-            The input states, as given to `run`, and the initial states, keyed by dataset name.
-        """
+        """Create the input states and the reduced initial states of each dataset, then call `input_states_hook`."""
 
         # In case the constant forcings are from another input, combine them here
         # So that they are in considered in the `write_initial_state`
@@ -787,34 +778,18 @@ class Runner(Context):
 
         return input_states, initial_states
 
-    def forecast_states(self, lead_time: str | int | datetime.timedelta) -> Generator[dict[str, State], None, None]:
-        """Yield the initial states, then the states of every step, after the top-level post-processors.
+    def processed_states(
+        self,
+        input_states: dict[str, State],
+        initial_states: dict[str, State],
+        lead_time: str | int | datetime.timedelta,
+    ) -> Generator[dict[str, State], None, None]:
+        """Yield the initial states, then the states of every step of `run`, after the top-level post-processors.
 
-        These are the states `execute` writes: the first item with `Output.write_initial_state`, the others
-        with `Output.write_state`. Datasets with an empty state are left out. The model is first called when the
-        second item is requested.
-
-        On a parallel runner every rank yields the states, not only the master, and the process group is torn
-        down by `execute`, not here.
-
-        Parameters
-        ----------
-        lead_time : str | int | datetime.timedelta
-            The lead time.
-
-        Yields
-        ------
-        dict[str, State]
-            The states, keyed by dataset name.
+        Empty states are left out.
         """
-        lead_time = to_timedelta(lead_time)
 
-        # This may be used by Output objects to compute the step
-        self.lead_time = lead_time
-        self.time_step = self.checkpoint.timestep
-
-        input_states, initial_states = self.create_input_states()
-
+        processed: dict[str, State] = {}
         for dataset, state in initial_states.items():
             # Top-level post-processors on the other hand are applied on State and are executed here.
             LOG.info(f"[{dataset}] Top-level post-processors: {self.post_processors[dataset]}")
@@ -823,12 +798,12 @@ class Runner(Context):
                 state = processor.process(state)
 
             state.setdefault("step", datetime.timedelta(0))
-            initial_states[dataset] = state
+            processed[dataset] = state
 
-        yield initial_states
+        yield processed
 
         for states in self.run(input_states=input_states, lead_time=lead_time):
-            processed_states: dict[str, State] = {}
+            processed = {}
             for dataset, state in states.items():
                 if not state["fields"]:
                     LOG_ONCE.info(f"[{dataset}] Empty model output: skipping output and post-processors.")
@@ -838,9 +813,9 @@ class Runner(Context):
                 for processor in self.post_processors[dataset]:
                     state = processor.process(state)
 
-                processed_states[dataset] = state
+                processed[dataset] = state
 
-            yield processed_states
+            yield processed
 
     def execute(self) -> None:
         """Execute the runner."""
@@ -848,16 +823,22 @@ class Runner(Context):
         if self.config.description is not None:
             LOG.info("%s", self.config.description)
 
-        forecast_states = self.forecast_states(self.config.lead_time)
+        lead_time = to_timedelta(self.config.lead_time)
 
-        # Open all the outputs before the model runs
-        for dataset, state in next(forecast_states).items():
+        # This may be used by Output objects to compute the step
+        self.lead_time = lead_time
+        self.time_step = self.checkpoint.timestep
+
+        input_states, initial_states = self.create_input_states()
+        processed = self.processed_states(input_states, initial_states, lead_time)
+
+        for dataset, state in next(processed).items():
             self.outputs[dataset].open(state)
 
             LOG.info(f"[{dataset}] write_initial_state: {self.outputs[dataset]}")
             self.outputs[dataset].write_initial_state(state)
 
-        for states in forecast_states:
+        for states in processed:
             for dataset, state in states.items():
                 self.outputs[dataset].write_state(state)
 

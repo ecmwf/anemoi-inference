@@ -58,7 +58,7 @@ class _Recorder(Output):
 
 @pytest.mark.parametrize("config_name", ["simple", "mwd", "atmos", "ocean"])
 @fake_checkpoints
-def test_forecast_states_yield_what_execute_writes(config_name: str) -> None:
+def test_processed_states_yield_what_execute_writes(config_name: str) -> None:
     config = RunConfiguration.load(
         files_for_tests(f"unit/configs/{config_name}.yaml"),
         overrides=dict(runner="forecaster", device="cpu", input="dummy"),
@@ -80,7 +80,8 @@ def test_forecast_states_yield_what_execute_writes(config_name: str) -> None:
     assert written[0]["step"] == datetime.timedelta(0)
 
     runner = create_runner(config)
-    yielded = [_snapshot(state) for states in runner.forecast_states(config.lead_time) for state in states.values()]
+    states = runner.processed_states(*runner.create_input_states(), config.lead_time)
+    yielded = [_snapshot(state) for step in states for state in step.values()]
     assert len(yielded) == len(written)
     for got, expected in zip(yielded, written):
         assert got.keys() == expected.keys()
@@ -92,7 +93,7 @@ def test_forecast_states_yield_what_execute_writes(config_name: str) -> None:
     runner = create_runner(config)
     completed = []
     runner.complete_forecast_hook = lambda: completed.append(True)
-    states = runner.forecast_states(config.lead_time)
+    states = runner.processed_states(*runner.create_input_states(), config.lead_time)
     next(states)
     next(states)
     states.close()
