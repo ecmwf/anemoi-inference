@@ -50,6 +50,7 @@ class UndoCoordinateReorder(Processor):
             )
             return state
 
+        state["fields"] = state["fields"].copy()
         for key, field in state["fields"].items():
             data = field[..., perm]
             state["fields"][key] = data
