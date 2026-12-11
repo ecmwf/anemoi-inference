@@ -145,7 +145,7 @@ def _deserialise_grib_templates(bytes_templates: dict[str, bytes]) -> dict[str, 
 
 def _abort_writers(processes: list[mp.Process], queues: list[mp.Queue]) -> None:
     """Kill writers that were never closed, so they cannot block the exit of the main process."""
-    LOG.warning("ParallelOutput: writers were not closed, terminating them. Data yet to be written is lost.")
+    LOG.warning("ParallelOutput: writers were not closed, killing them. Data yet to be written is lost.")
     for queue in queues:
         queue.cancel_join_thread()
     for process in processes:
