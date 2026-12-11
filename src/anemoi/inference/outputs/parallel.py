@@ -16,6 +16,7 @@ import traceback
 from collections.abc import Callable, Generator
 from enum import Enum
 from functools import cache
+from multiprocessing.util import Finalize
 from typing import Any, Literal, get_args
 
 from anemoi.transform.variables import Variable
@@ -140,6 +141,16 @@ def _deserialise_grib_templates(bytes_templates: dict[str, bytes]) -> dict[str, 
         except Exception as e:
             LOG.warning("Could not reconstruct GRIB template for '%s' from bytes: %s", name, e)
     return result
+
+
+def _abort_writers(processes: list[mp.Process], queues: list[mp.Queue]) -> None:
+    """Kill writers that were never closed, so they cannot block the exit of the main process."""
+    LOG.warning("ParallelOutput: writers were not closed, terminating them. Data yet to be written is lost.")
+    for queue in queues:
+        queue.cancel_join_thread()
+    for process in processes:
+        process.terminate()
+        process.join()
 
 
 def _sanitise_state(state: State, grib_templates_bytes: dict[str, bytes] | None = None) -> State:
@@ -572,6 +583,9 @@ class ParallelOutput(Output):
             process.start()
             self._processes.append(process)
 
+        # If close() is never called (e.g. the run failed), kill the writers before multiprocessing joins them at exit.
+        self._abort_finalizer = Finalize(self, _abort_writers, args=(self._processes, self._queues), exitpriority=0)
+
         LOG.info("ParallelOutput: spawned %d writer processes", self.num_writers)
 
     def _writer_loop(self, writer_id: int, queue: mp.Queue, context: Context, output_config, **kwargs) -> None:
@@ -629,6 +643,7 @@ class ParallelOutput(Output):
         beyond the timeout (which should not happen under normal conditions).
         """
         self._writers_running = False
+        self._abort_finalizer.cancel()
         LOG.info("ParallelOutput: shutting down writers...")
 
         # Send the shutdown signal to each writer.

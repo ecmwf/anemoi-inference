@@ -9,6 +9,8 @@
 
 import datetime
 import re
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -607,6 +609,7 @@ def _make_parallel_output(num_writers=2, chunking_func=None):
     po.output_config = {"recording": {"path": "out.json"}}
     po.kwargs = {}
     po._writers_running = True
+    po._abort_finalizer = MagicMock()
     po._post_processor_confs = []
     po._write_step_zero = None
     po._output_frequency = None
@@ -1000,6 +1003,22 @@ class TestParallelOutputWorkerTimeout:
         with pytest.raises(RuntimeError, match="forcefully terminated"):
             po.close()
         process.terminate.assert_called_once_with()
+
+
+def test_unclosed_writers_do_not_block_exit(tmp_path):
+    """A run that fails before close() must still exit, not wait on its writers forever."""
+    script = f"""
+from unittest.mock import MagicMock
+import numpy as np
+from anemoi.inference.outputs.parallel import ParallelOutput
+
+context, metadata = MagicMock(output_frequency=None), MagicMock(typed_variables={{}})
+output = ParallelOutput(context, metadata, output={{"printer": {{"path": {str(tmp_path / "out.txt")!r}}}}}, num_writers=2)
+output.open({{"fields": {{"a": np.zeros(1), "b": np.zeros(1)}}, "date": "2020-01-01"}})
+raise RuntimeError("failure before close")
+"""
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 1 and "failure before close" in result.stderr
 
 
 class TestParallelOutputChunkStrategy:
