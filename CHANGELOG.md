@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Please add your functional changes to the appropriate section in the PR.
 Keep it human-readable, your future self will thank you!
 
+## [0.15.0](https://github.com/ecmwf/anemoi-inference/compare/0.14.4...0.15.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* update to earthkit 1.0 API ([#637](https://github.com/ecmwf/anemoi-inference/issues/637))
+
+### Features
+
+* Update to earthkit 1.0 API ([#637](https://github.com/ecmwf/anemoi-inference/issues/637)) ([b79d55a](https://github.com/ecmwf/anemoi-inference/commit/b79d55aff7c58d5c2e0f4e01e64e470538c2a23a))
+
+
+### Bug Fixes
+
+* Enhance sanitise command with level argument ([#690](https://github.com/ecmwf/anemoi-inference/issues/690)) ([ffc9abc](https://github.com/ecmwf/anemoi-inference/commit/ffc9abc2e29314d9ab28cf6882d95bbb5dca54d6))
+* **inputs:** Stop cutout dynamic forcings leaking into output states ([#705](https://github.com/ecmwf/anemoi-inference/issues/705)) ([e69e65f](https://github.com/ecmwf/anemoi-inference/commit/e69e65f1194d6747bba5221bef9d50890be70e06))
+* Keep dots in dataset names when use_original_paths is false ([#709](https://github.com/ecmwf/anemoi-inference/issues/709)) ([aaaebdb](https://github.com/ecmwf/anemoi-inference/commit/aaaebdbfb69fd39f4ed3d1810d97bdfb7946fd62))
+* Keep explicit field names; drop Dummy GRIB template wrapper ([#685](https://github.com/ecmwf/anemoi-inference/issues/685)) ([4ebf269](https://github.com/ecmwf/anemoi-inference/commit/4ebf269007f342b112c35b708d7fb1c50d4bb2a8))
+* **outputs:** Stop unclosed parallel writers from blocking exit ([#706](https://github.com/ecmwf/anemoi-inference/issues/706)) ([2db4362](https://github.com/ecmwf/anemoi-inference/commit/2db436250fd0254984bd0bd8b2a4e05bdedd10fe))
+* Run output post-processors once on every step ([#704](https://github.com/ecmwf/anemoi-inference/issues/704)) ([3728b3c](https://github.com/ecmwf/anemoi-inference/commit/3728b3c42623560fc97e43bc483836130b2d56f8))
+* Stop post-processors on one tee output leaking into the others ([#703](https://github.com/ecmwf/anemoi-inference/issues/703)) ([61e2b8b](https://github.com/ecmwf/anemoi-inference/commit/61e2b8b04e5317050c7c39ede35b544e47600ec6))
+
 ## [0.14.4](https://github.com/ecmwf/anemoi-inference/compare/0.14.3...0.14.4) (2026-11-30)
 
 
