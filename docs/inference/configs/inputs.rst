@@ -228,6 +228,14 @@ runs. With ``t0`` the date of the run (``date`` in the configuration):
    ``t0 - 6h`` when the input dates are ``t0 - 6h`` and ``t0``) is step
    ``0`` of the run started at ``T``.
 
+Accumulations, which are accumulated from the start of the run, can be
+turned into accumulations over a period with the ``deaccumulate``
+pre-processor (see :ref:`inference-processors`). The two fields it
+differences must come from the same run, so a window ``(T - period, T]``
+is retrieved as follows: if ``T`` is after ``t0``, from steps of the run
+started at ``t0``, and otherwise, from steps ``0`` and ``period`` of the
+run started at ``T - period`` (step ``0`` of an accumulation is zero).
+
 .. code:: yaml
 
    date: 2023-06-01T00:00:00
@@ -238,11 +246,17 @@ runs. With ``t0`` the date of the run (``date`` in the configuration):
        class: od
        type: fc
        stream: oper
+       pre_processors:
+         - deaccumulate
 
 For the model time step of ``6h`` and the date ``2023-06-01T00``, the
-forcings valid at ``2023-05-31T18`` come from step 0 of the run of
-``2023-05-31T18``, and those valid at ``2023-06-01T00`` from step 0 of the
-run of ``2023-06-01T00``.
+instantaneous forcings valid at ``2023-05-31T18`` come from step 0 of the
+run of ``2023-05-31T18``, and those valid at ``2023-06-01T00`` from step 0
+of the run of ``2023-06-01T00``. The accumulations valid at
+``2023-05-31T18`` come from steps 0 and 6 of the run of
+``2023-05-31T12``, those valid at ``2023-06-01T00`` from steps 0 and 6 of
+the run of ``2023-05-31T18``, and those valid at ``2023-06-01T06`` from
+steps 0 and 6 of the run of ``2023-06-01T00``.
 
 ********
  cutout

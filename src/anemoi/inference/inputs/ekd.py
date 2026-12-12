@@ -337,12 +337,22 @@ class EkdInput(Input):
         )
 
         dates = sorted([to_datetime(d) for d in dates])
+
+        # Keep the fields at the extra dates the pre-processors need, then drop them
+        extra_dates = sorted(
+            {to_datetime(d) for processor in self.pre_processors for d in processor.extra_valid_dates(dates)}
+            - set(dates)
+        )
         state["fields"] = self._filter_by_time(
-            state["fields"], dates=dates, select_reference_date=select_reference_date
+            state["fields"], dates=sorted(set(dates) | set(extra_dates)), select_reference_date=select_reference_date
         )
 
         # allow hooks to operate on the FieldList before conversion to numpy, but after subsetting by time
+        state["_input"] = self
         state = self.pre_process(state)
+
+        if extra_dates:
+            state["fields"] = self._filter_by_time(state["fields"], dates=dates)
 
         state_fields = {}
 
