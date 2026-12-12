@@ -8,13 +8,14 @@
 # nor does it submit to any jurisdiction.
 
 
+import copy
 import logging
 from typing import Any
 
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
 from anemoi.inference.state import combine_states
-from anemoi.inference.types import Date, State
+from anemoi.inference.types import DataRequest, Date, State
 
 from ..input import Input
 from . import create_input, input_registry
@@ -159,3 +160,51 @@ class SplitInput(Input):
         state["_input"] = self
 
         return state
+
+    def patch_data_request(self, request: DataRequest) -> list[DataRequest]:
+        """Patch the data request, partitioning its params between the splits.
+
+        Params that no split retrieves are kept in an unpatched request.
+
+        Parameters
+        ----------
+        request : DataRequest
+            The data request to patch.
+
+        Returns
+        -------
+        list[DataRequest]
+            The patched data requests.
+        """
+        param = request.get("param")
+        params = [param] if isinstance(param, str) else list(param or [])
+        if not params:
+            return [request]
+
+        patched: list[DataRequest] = []
+        claimed: set[str] = set()
+
+        for split in self.splits:
+            # The request has MARS params, the variables of a split are model names (e.g. ``q_500``)
+            variables_metadata = getattr(getattr(split, "metadata", None), "variables_metadata", None) or {}
+            own = set()
+            for variable in split.variables:
+                mars_param = (variables_metadata.get(variable) or {}).get("mars", {}).get("param")
+                own.add(variable if mars_param is None else mars_param)
+
+            subset = [p for p in params if p in own]
+            if not subset:
+                continue
+
+            claimed.update(subset)
+            child_request = copy.deepcopy(request)
+            child_request["param"] = subset[0] if isinstance(param, str) else subset
+            patched.extend(split.patch_data_request(child_request))
+
+        unclaimed = [p for p in params if p not in claimed]
+        if unclaimed:
+            rest = copy.deepcopy(request)
+            rest["param"] = unclaimed[0] if isinstance(param, str) else unclaimed
+            patched.append(rest)
+
+        return patched

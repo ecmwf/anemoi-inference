@@ -48,7 +48,7 @@ Trajectory Inputs
 `anemoi-datasets` `v0.5.38` introduced a new feature to allow for trajectory datasets, introducing a 5th dimension to the dataset.
 This allows for forecasts to be included in the dataset, and for inference it means that it is possible for the model to be forced from steps of a model, not just the analysis.
 
-Setting `use_trajectories` in a dataset input will allow for the model to be forced from the forecasts within the dataset, filtering by step and the basetime of the run, rather than just the absolute time throughout the run.
+Setting `from_forecast` in a dataset input will allow for the model to be forced from the forecasts within the dataset, filtering by step and the basetime of the run, rather than just the absolute time throughout the run.
 
 In the case of the initial conditions, the prior dates, the model will be initialised from step 0 of the dataset, i.e. the analysis, with future forcings coming from the forecast steps, with the base date
 being the date specified in the config, the base_date.
@@ -58,8 +58,8 @@ being the date specified in the config, the base_date.
 
    input:
       dataset:
-         PATH_GOES_HERE
-         use_trajectories: true
+         dataset: PATH_GOES_HERE
+         from_forecast: true
 
 ******
  grib
@@ -213,6 +213,36 @@ for ERA5 data, `product_type: 'reanalysis'` is needed.
 
 .. literalinclude:: yaml/inputs_10.yaml
    :language: yaml
+
+**********************************
+ Forcings from a forecast (mars)
+**********************************
+
+With ``from_forecast: true`` (implied by ``type: fc`` for ``mars`` and
+``fdb``), the requested valid dates are turned into steps of forecast
+runs. With ``t0`` the date of the run (``date`` in the configuration):
+
+-  a field valid at or after ``t0`` is a step of the run started at
+   ``t0``;
+-  a field valid at ``T`` before ``t0`` (for example the forcings at
+   ``t0 - 6h`` when the input dates are ``t0 - 6h`` and ``t0``) is step
+   ``0`` of the run started at ``T``.
+
+.. code:: yaml
+
+   date: 2023-06-01T00:00:00
+   lead_time: 240h
+
+   dynamic_forcings:
+     mars:
+       class: od
+       type: fc
+       stream: oper
+
+For the model time step of ``6h`` and the date ``2023-06-01T00``, the
+forcings valid at ``2023-05-31T18`` come from step 0 of the run of
+``2023-05-31T18``, and those valid at ``2023-06-01T00`` from step 0 of the
+run of ``2023-06-01T00``.
 
 ********
  cutout
