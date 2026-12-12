@@ -811,7 +811,7 @@ class Metadata(LegacyMixin):
         dates: list[Date],
         use_grib_paramid: bool = False,
         always_split_time: bool = False,
-        patch_request: Callable[[DataRequest], DataRequest] | None = None,
+        patch_request: Callable[[DataRequest], DataRequest | list[DataRequest]] | None = None,
         dont_fail_for_missing_paramid: bool = False,
         **kwargs: Any,
     ) -> list[DataRequest]:
@@ -827,8 +827,8 @@ class Metadata(LegacyMixin):
             Whether to use GRIB paramid, by default False.
         always_split_time : bool, optional
             Whether to always split time, by default False.
-        patch_request : Optional[Callable], optional
-            A callable to patch the request, by default None.
+        patch_request : Optional[Callable[[DataRequest], DataRequest | list[DataRequest]]], optional
+            A callable to patch the request, returning a list of requests, by default None.
         dont_fail_for_missing_paramid : bool, optional
             Whether to not fail for missing param ids, by default False.
         **kwargs : Any
@@ -884,63 +884,59 @@ class Metadata(LegacyMixin):
                 key = tuple(r.get(k) for k in keys)
 
                 # Special case because of oper/scda
-
                 requests[key].append(r)
 
-        result = []
-        for reqs in requests.values():
-            compressed = Availability(reqs)
-            for r in compressed.iterate():
-                if not r:
+        def ensure_list(req: dict) -> dict:
+            # Convert all to lists
+            for k, v in req.items():
+                if not isinstance(v, (list, tuple, set)):
+                    v = [v]
+                req[k] = sorted(set(v))
+            return req
+
+        # Empty requests are skipped
+        requests = [r for reqs in requests.values() for r in Availability(reqs).iterate() if r]
+        requests = [ensure_list(r.copy()) for r in requests]
+
+        if patch_request is not None:
+            patched = []
+            for r in requests:
+                out = patch_request(r)
+                if isinstance(out, dict):  # tolerate a callable returning a single request
+                    out = [out]
+                patched.extend(out)
+            requests = [ensure_list(r.copy()) for r in patched]
+
+        for reqs in requests:
+            if use_grib_paramid and "param" in reqs:
+
+                def shortname_to_paramid_no_fail(x: str) -> str:
+                    try:
+                        return shortname_to_paramid(x)
+                    except KeyError:
+                        LOG.warning("Could not convert shortname '%s' to paramid", x)
+                        return x
+
+                if dont_fail_for_missing_paramid:
+                    _ = shortname_to_paramid_no_fail
+                else:
+                    _ = shortname_to_paramid
+
+                reqs["param"] = [_(p) for p in reqs["param"]]
+
+            # Simplify the request
+
+            for k in list(reqs.keys()):
+                v = reqs[k]
+                if len(v) == 1:
+                    v = v[0]
+
+                # Remove empty values for when tree is not fully defined
+                if v == "-":
+                    reqs.pop(k)
                     continue
-
-                r = r.copy()
-
-                # Convert all to lists
-                for k, v in r.items():
-                    if not isinstance(v, (list, tuple, set)):
-                        v = [v]
-                    r[k] = sorted(set(v))
-
-                # Patch BEFORE the shortname to paramid
-                if patch_request:
-                    r = patch_request(r)
-
-                # Convert all to lists (again)
-                for k, v in r.items():
-                    if not isinstance(v, (list, tuple, set)):
-                        v = [v]
-                    r[k] = sorted(set(v))
-
-                if use_grib_paramid and "param" in r:
-
-                    def shortname_to_paramid_no_fail(x: str) -> str:
-                        try:
-                            return shortname_to_paramid(x)
-                        except KeyError:
-                            LOG.warning("Could not convert shortname '%s' to paramid", x)
-                            return x
-
-                    if dont_fail_for_missing_paramid:
-                        _ = shortname_to_paramid_no_fail
-                    else:
-                        _ = shortname_to_paramid
-
-                    r["param"] = [_(p) for p in r["param"]]
-
-                # Simplify the request
-
-                for k in list(r.keys()):
-                    v = r[k]
-                    if len(v) == 1:
-                        v = v[0]
-
-                    # Remove empty values for when tree is not fully defined
-                    if v == "-":
-                        r.pop(k)
-                        continue
-                    r[k] = v
-                result.append(r)
+                reqs[k] = v
+            result.append(reqs)
 
         return result
 
