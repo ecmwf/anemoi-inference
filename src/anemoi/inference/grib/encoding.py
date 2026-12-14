@@ -40,8 +40,6 @@ ORDERING = (
     "productDefinitionTemplateNumber",
     "eps",
     "number",
-    # After productDefinitionTemplateNumber (changing the template resets the unit
-    # of time range) and before step/startStep/endStep, which are read in this unit.
     "stepUnits",
 )
 
@@ -89,7 +87,7 @@ def _param(param: Any) -> str:
 
 
 # Length in seconds of the GRIB `stepUnits` accepted for the encoded steps, by the
-# names and codes ecCodes accepts for the key (code table 4.4).
+# names and codes ecCodes accepts for the key
 STEP_UNITS_SECONDS: dict[str | int, int] = {
     "s": 1,
     13: 1,
