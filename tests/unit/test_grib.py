@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from earthkit.data.utils.dates import to_datetime, to_timedelta
 
-from anemoi.inference.grib.encoding import encode_message, grib_keys, render_template
+from anemoi.inference.grib.encoding import check_encoding, encode_message, grib_keys, render_template
 from anemoi.inference.testing.variables import tp, w_100, z
 
 
@@ -292,3 +292,120 @@ def test_grib_keys(variable, date, step, start_steps, expected_keys):
 
     for key, expected_value in expected_keys.items():
         assert encoding[key] == expected_value
+
+
+def _grib_keys_for(variable, step, start_steps=None, keys=None):
+    return grib_keys(
+        values=None,
+        template=None,
+        variable=variable,
+        ensemble=False,
+        param=variable.param,
+        date=to_datetime("20250101T0000"),
+        step=step,
+        previous_step=None,
+        start_steps=start_steps or {},
+        keys=keys or {},
+    )
+
+
+@pytest.mark.parametrize(
+    "variable, step, start_steps, expected_keys",
+    [
+        (
+            z,
+            to_timedelta("10m"),
+            {},
+            {"stepUnits": "m", "step": 10, "stepType": "instant"},
+        ),
+        (
+            z,
+            to_timedelta(6),
+            {},
+            {"stepUnits": "m", "step": 360, "stepType": "instant"},
+        ),
+        # accumulation from the start of the forecast, as written by accumulate_from_start_of_forecast
+        (
+            tp,
+            to_timedelta("370m"),
+            {"tp": to_timedelta(0)},
+            {"stepUnits": "m", "startStep": 0, "endStep": 370, "stepType": "accum"},
+        ),
+        # 6 h period of tp, in minutes
+        (
+            tp,
+            to_timedelta(12),
+            {},
+            {"stepUnits": "m", "startStep": 360, "endStep": 720, "stepType": "accum"},
+        ),
+    ],
+)
+def test_grib_keys_step_units_minutes(variable, step, start_steps, expected_keys):
+    """With stepUnits='m' in the output encoding, steps are encoded in minutes."""
+    encoding = _grib_keys_for(variable, step, start_steps, keys={"stepUnits": "m"})
+
+    for key, expected_value in expected_keys.items():
+        assert encoding[key] == expected_value
+
+    # stepUnits must be set before the steps, which ecCodes reads in that unit
+    order = list(encoding)
+    for key in ("step", "startStep", "endStep"):
+        if key in encoding:
+            assert order.index("stepUnits") < order.index(key)
+    if "productDefinitionTemplateNumber" in encoding:
+        assert order.index("productDefinitionTemplateNumber") < order.index("stepUnits")
+
+
+def test_grib_keys_hourly_unchanged_without_step_units():
+    """Without stepUnits, steps are encoded in hours as before."""
+    encoding = _grib_keys_for(z, to_timedelta(6))
+    assert encoding["step"] == 6
+    assert "stepUnits" not in encoding
+
+
+@pytest.mark.parametrize("keys", [{}, {"stepUnits": "h"}])
+def test_grib_keys_subhourly_step_needs_finer_units(keys):
+    """A sub-hourly step cannot be encoded in hours: a clear error asks for stepUnits."""
+    with pytest.raises(ValueError, match="stepUnits"):
+        _grib_keys_for(z, to_timedelta("10m"), keys=keys)
+
+
+def test_grib_keys_unsupported_step_units():
+    with pytest.raises(ValueError, match="Unsupported stepUnits"):
+        _grib_keys_for(z, to_timedelta(6), keys={"stepUnits": "D"})
+
+
+@pytest.mark.parametrize(
+    "variable, step, start_steps, expected",
+    [
+        (z, to_timedelta("10m"), {}, {"step": 10, "endStep": 10}),
+        (z, to_timedelta(6), {}, {"step": 360, "endStep": 360}),
+        (
+            tp,
+            to_timedelta("370m"),
+            {"tp": to_timedelta(0)},
+            {"startStep": 0, "endStep": 370},
+        ),
+    ],
+)
+def test_encode_message_step_units_minutes_roundtrip(tmp_path, variable, step, start_steps, expected):
+    """Minute steps survive GRIB2 encoding: ecCodes and earthkit read them back as such."""
+    import earthkit.data as ekd
+
+    template = _make_template()
+    ndp = template.get("metadata.numberOfDataPoints")
+    keys = _grib_keys_for(variable, step, start_steps, keys={"stepUnits": "m", "edition": 2})
+
+    handle = encode_message(values=np.zeros(ndp), template=template, metadata=keys)
+
+    assert handle.get_long("stepUnits") == 0  # code table 4.4: minute
+    check_encoding(handle, keys)  # what the GRIB output checks after encoding (check_encoding=True)
+    for key, value in expected.items():
+        assert handle.get_long(key) == value
+    assert render_template("{date}{time:04}_{step:03}.grib", handle) == f"202501010000_{expected['endStep']:03}.grib"
+
+    path = tmp_path / "out.grib"
+    with open(path, "wb") as f:
+        handle.write(f)
+    field = ekd.from_source("file", str(path)).to_fieldlist()[0]
+    assert field.get("time.valid_datetime") == to_datetime("20250101T0000") + step
