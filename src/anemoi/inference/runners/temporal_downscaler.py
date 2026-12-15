@@ -8,9 +8,11 @@
 # nor does it submit to any jurisdiction.
 
 import datetime
+import fnmatch
 import logging
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from functools import cached_property
+from typing import Any, Literal
 
 import numpy as np
 from anemoi.utils.dates import frequency_to_timedelta as to_timedelta
@@ -26,6 +28,91 @@ from anemoi.inference.types import FloatArray, State
 from . import runner_registry
 
 LOG = logging.getLogger(__name__)
+
+BoundarySource = Literal["prediction", "input"]
+BOUNDARY_SOURCES: tuple[BoundarySource, ...] = ("prediction", "input")
+
+
+class WindowBoundaryOverlap:
+    """Which source to keep, per variable, at a window boundary that the model also predicts.
+
+    At such a boundary two values exist for every variable that is both a model input and output:
+    the model's ``prediction`` and the ``input`` boundary state (e.g. the driving forecaster's value).
+
+    Accepts either a single source for all variables::
+
+        window_boundary_overlap: input
+
+    or a default plus per-variable overrides (``fnmatch`` patterns, first match wins)::
+
+        window_boundary_overlap:
+          default: input
+          overrides:
+            tp: prediction
+    """
+
+    def __init__(self, config: str | Mapping[str, Any] | None = None) -> None:
+        if config is None:
+            config = "prediction"
+        if isinstance(config, str):
+            config = {"default": config}
+        if not isinstance(config, Mapping):
+            raise ValueError(f"`window_boundary_overlap` must be a string or a mapping, got {config!r}")
+
+        unknown = set(config) - {"default", "overrides"}
+        if unknown:
+            raise ValueError(
+                f"`window_boundary_overlap` has unknown key(s) {sorted(unknown)}, expected `default` and `overrides`"
+            )
+
+        self.default: BoundarySource = self._check_source(config.get("default", "prediction"), "default")
+        overrides = config.get("overrides") or {}
+        if not isinstance(overrides, Mapping):
+            raise ValueError(f"`window_boundary_overlap.overrides` must be a mapping, got {overrides!r}")
+        self.overrides: dict[str, BoundarySource] = {
+            str(pattern): self._check_source(source, f"overrides.{pattern}") for pattern, source in overrides.items()
+        }
+
+    @staticmethod
+    def _check_source(source: Any, where: str) -> BoundarySource:
+        if source not in BOUNDARY_SOURCES:
+            raise ValueError(
+                f"`window_boundary_overlap.{where}` must be one of {list(BOUNDARY_SOURCES)}, got {source!r}"
+            )
+        return source
+
+    def source(self, variable: str) -> BoundarySource:
+        """The source to keep for ``variable``."""
+        for pattern, source in self.overrides.items():
+            if fnmatch.fnmatchcase(variable, pattern):
+                return source
+        return self.default
+
+    @property
+    def uses_input(self) -> bool:
+        return self.default == "input" or "input" in self.overrides.values()
+
+    def input_variables(self, output_variables: list[str], input_variables: set[str]) -> list[str]:
+        """Select the output variables whose boundary value is taken from the input state.
+
+        Variables that are not model inputs (e.g. diagnostics such as ``tp``) have no input value,
+        so they always keep the prediction. Explicitly overriding one of them to ``input`` is an error.
+        """
+        for pattern, source in self.overrides.items():
+            matches = [v for v in output_variables if fnmatch.fnmatchcase(v, pattern)]
+            if not matches:
+                LOG.warning("`window_boundary_overlap.overrides.%s` matches no output variable", pattern)
+            missing = [v for v in matches if v not in input_variables]
+            if source == "input" and missing:
+                raise ValueError(
+                    f"`window_boundary_overlap.overrides.{pattern}` is `input`, but {missing} "
+                    "are not model inputs, so there is no input value to keep at the window boundary"
+                )
+
+        return [v for v in output_variables if v in input_variables and self.source(v) == "input"]
+
+    def __repr__(self) -> str:
+        return f"WindowBoundaryOverlap(default={self.default!r}, overrides={self.overrides!r})"
 
 
 class TemporalDownscalerMetadata(Metadata):
@@ -48,7 +135,12 @@ class TemporalDownscalerMultiOutRunner(Runner):
         - The output states are set by the checkpoint's target explicit times, and may include either boundary
     """
 
-    def __init__(self, config: RunConfiguration, fill_timeline_with_input: bool = False):
+    def __init__(
+        self,
+        config: RunConfiguration,
+        fill_timeline_with_input: bool = False,
+        window_boundary_overlap: str | Mapping[str, Any] | None = None,
+    ):
         """Initialise the temporal downscaler runner.
 
         Parameters
@@ -57,6 +149,9 @@ class TemporalDownscalerMultiOutRunner(Runner):
             The run configuration.
         fill_timeline_with_input : bool, optional
             Write input states at window boundaries where the model does not output predictions, by default False.
+        window_boundary_overlap : str or mapping, optional
+            At window boundaries that the model predicts, which value to keep per variable: the model's
+            ``prediction`` (default) or the ``input`` boundary state. See :class:`WindowBoundaryOverlap`.
         """
         super().__init__(
             config,
@@ -102,6 +197,43 @@ class TemporalDownscalerMultiOutRunner(Runner):
             LOG.info(
                 "`fill_timeline_with_input` is set to True, but the model is predicting the left boundary, so this configuration has no effect."
             )
+
+        self.window_boundary_overlap = WindowBoundaryOverlap(window_boundary_overlap)
+        # Target times that coincide with an input boundary, mapped to that boundary's position in the input tensor
+        self.predicted_boundaries = {t: i for i, t in enumerate(boundary_idx) if t in target_times}
+        if self.window_boundary_overlap.uses_input and not self.predicted_boundaries:
+            LOG.info(
+                "`window_boundary_overlap` is set, but the model predicts neither window boundary, "
+                "so this configuration has no effect."
+            )
+
+    @cached_property
+    def boundary_input_variables(self) -> dict[str, list[tuple[str, int]]]:
+        """Per dataset, the ``(variable, input tensor index)`` pairs whose value is taken from the input
+        boundary state, instead of the prediction, at predicted window boundaries.
+        """
+        result: dict[str, list[tuple[str, int]]] = {}
+        if not self.predicted_boundaries:
+            return result
+
+        for dataset, handler in self.tensor_handlers.items():
+            input_index = handler.metadata.variable_to_input_tensor_index
+            output_variables = list(handler.metadata.output_tensor_index_to_variable.values())
+            selected = self.window_boundary_overlap.input_variables(output_variables, set(input_index))
+            result[dataset] = [(v, input_index[v]) for v in selected]
+
+            kept = [v for v in output_variables if v not in selected]
+            LOG.info(
+                "[%s] window boundary overlap (%s): keeping the input state for %d variable(s) %s, "
+                "and the prediction for %d variable(s) %s",
+                dataset,
+                self.window_boundary_overlap,
+                len(selected),
+                selected,
+                len(kept),
+                kept,
+            )
+        return result
 
     def patch_data_request(self, request: dict, dataset_name: str) -> dict:
         """Set sensible defaults when this runner is used with the `retrieve` command."""
@@ -337,7 +469,9 @@ class TemporalDownscalerMultiOutRunner(Runner):
                 )
 
             # Now perform temporal downscaling between the boundaries
+            target_times = self.checkpoint.target_explicit_times
             for s, (step, date) in enumerate(self.temporal_downscaler_stepper(start)):
+                boundary_position = self.predicted_boundaries.get(target_times[s])
                 for dataset, handler in self.tensor_handlers.items():
                     new_states[dataset]["date"] = date
                     new_states[dataset]["previous_step"] = new_states[dataset].get("step")
@@ -375,6 +509,12 @@ class TemporalDownscalerMultiOutRunner(Runner):
                             new_states[dataset]["fields"][handler.metadata.output_tensor_index_to_variable[i]] = output[
                                 s, :, i
                             ]
+
+                    # At a predicted window boundary, keep the input boundary state where configured
+                    if boundary_position is not None and self.boundary_input_variables.get(dataset):
+                        boundary_input = input_tensors_torch[dataset][0, boundary_position].cpu().numpy()
+                        for var_name, input_idx in self.boundary_input_variables[dataset]:
+                            new_states[dataset]["fields"][var_name] = boundary_input[:, input_idx]
 
                     if self.verbosity > 0:
                         handler._print_output_tensor("Output tensor", output)

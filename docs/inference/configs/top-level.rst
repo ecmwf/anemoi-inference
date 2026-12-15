@@ -96,6 +96,31 @@ all boundaries, giving a continuous timeline:
 
 This only has an effect if left boundary and right boundary are both disabled.
 
+If the model predicts a window boundary, two values exist there for
+every variable that is both a model input and output: the model's
+``prediction`` and the ``input`` boundary state (e.g. the output of the
+forecaster driving the downscaler). By default the prediction is
+written. Use ``window_boundary_overlap`` to choose, per variable, which
+one is kept:
+
+.. code:: yaml
+
+   runner:
+     temporal_downscaler:
+       window_boundary_overlap:
+         default: input       # keep the forecaster's state at the boundary ...
+         overrides:
+           tp: prediction     # ... but the downscaler's own precipitation
+
+``window_boundary_overlap`` accepts either a single source for all
+variables (``prediction`` or ``input``), or a ``default`` with
+per-variable ``overrides``. Overrides are matched as glob patterns
+(e.g. ``t_*``), and the first match wins. Variables that are not model
+inputs, such as diagnostics like ``tp``, have no input value and always
+keep the prediction. Explicitly overriding one of them to ``input`` is
+an error. This option has no effect if the model predicts neither
+boundary.
+
 device:
 =======
 
