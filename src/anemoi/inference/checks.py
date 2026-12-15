@@ -13,8 +13,8 @@ import logging
 import sys
 from collections import defaultdict
 
+from anemoi.transform import FieldList
 from anemoi.utils.humanize import plural
-from earthkit.data import FieldList
 from earthkit.data.utils.dates import to_datetime
 
 from anemoi.inference.metadata import Metadata

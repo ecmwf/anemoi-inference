@@ -13,7 +13,7 @@ import os
 import zlib
 from typing import Any
 
-import earthkit.data as ekd
+from anemoi.transform import Field, FieldList
 
 from . import IndexTemplateProvider, template_provider_registry
 from .manager import TemplateManager
@@ -38,6 +38,6 @@ class BuiltinTemplates(IndexTemplateProvider):
 
         super().__init__(manager, index_path)
 
-    def load_template(self, grib: str, lookup: dict[str, Any]) -> ekd.Field | None:
+    def load_template(self, grib: str, lookup: dict[str, Any]) -> Field | None:
         template = zlib.decompress(base64.b64decode(grib))
-        return ekd.from_source("memory", template).to_fieldlist()[0]
+        return FieldList.from_source("memory", template)[0]
