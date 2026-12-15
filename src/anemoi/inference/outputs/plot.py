@@ -132,6 +132,7 @@ class PlotOutput(Output):
         """
         import earthkit.plots as ekp
         from anemoi.transform import Field, FieldList
+        from anemoi.transform.fields import ensure_earthkit
 
         if self.schema:
             ekp.schema.use(self.schema)
@@ -162,7 +163,7 @@ class PlotOutput(Output):
             )
         # earthkit-plots only recognises raw earthkit-data fieldlists; the
         # anemoi wrapper would fall through to its numpy extractor.
-        fields = FieldList.from_fields(plotting_fields)._underlying
+        fields = ensure_earthkit(FieldList.from_fields(plotting_fields))
         fig = ekp.quickplot(fields, mode=self.mode, domain=self.domain, **self.kwargs)
         fname = render_template(
             self.template,

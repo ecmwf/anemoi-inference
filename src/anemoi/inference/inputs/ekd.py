@@ -340,7 +340,7 @@ class EkdInput(Input):
 
         n_points = fields[0].to_numpy(dtype=dtype, flatten=flatten).size
         for field in fields:
-            name, valid_datetime = field.name, field.valid_datetime
+            name, valid_datetime = field.get("labels.name"), field.get("time.valid_datetime")
             if name not in state_fields:
                 state_fields[name] = np.full(
                     shape=(len(dates), n_points),
