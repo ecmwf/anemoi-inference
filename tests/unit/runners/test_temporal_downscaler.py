@@ -152,6 +152,15 @@ def test_window_boundary_overlap_input_variables() -> None:
     # Asking for the input value of a variable that is not an input is an error
     with pytest.raises(ValueError, match="not model inputs"):
         WindowBoundaryOverlap({"overrides": {"tp": "input"}}).input_variables(outputs, inputs)
+    with pytest.raises(ValueError, match=r"overrides\.\*.*\['tp', 'cp'\]"):
+        WindowBoundaryOverlap({"overrides": {"*": "input"}}).input_variables(outputs, inputs)
+
+    # Only a variable's first matching override applies: diagnostics routed to `prediction` first
+    # are not checked against a later catch-all `input` pattern
+    overlap = WindowBoundaryOverlap({"overrides": {"tp": "prediction", "cp": "prediction", "*": "input"}})
+    assert overlap.input_variables(outputs, inputs) == ["2t", "t_500"]
+    with pytest.raises(ValueError, match=r"overrides\.\*.*\['cp'\]"):
+        WindowBoundaryOverlap({"overrides": {"tp": "prediction", "*": "input"}}).input_variables(outputs, inputs)
 
 
 HOUR = datetime.timedelta(hours=1)

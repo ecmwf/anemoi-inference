@@ -81,12 +81,17 @@ class WindowBoundaryOverlap:
             )
         return source
 
+    def matching_override(self, variable: str) -> str | None:
+        """The first override pattern matching ``variable``, or ``None`` if none does."""
+        for pattern in self.overrides:
+            if fnmatch.fnmatchcase(variable, pattern):
+                return pattern
+        return None
+
     def source(self, variable: str) -> BoundarySource:
         """The source to keep for ``variable``."""
-        for pattern, source in self.overrides.items():
-            if fnmatch.fnmatchcase(variable, pattern):
-                return source
-        return self.default
+        pattern = self.matching_override(variable)
+        return self.default if pattern is None else self.overrides[pattern]
 
     @property
     def uses_input(self) -> bool:
@@ -98,16 +103,23 @@ class WindowBoundaryOverlap:
         Variables that are not model inputs (e.g. diagnostics such as ``tp``) have no input value,
         so they always keep the prediction. Explicitly overriding one of them to ``input`` is an error.
         """
-        for pattern, source in self.overrides.items():
-            matches = [v for v in output_variables if fnmatch.fnmatchcase(v, pattern)]
-            if not matches:
+        for pattern in self.overrides:
+            if not any(fnmatch.fnmatchcase(v, pattern) for v in output_variables):
                 LOG.warning("`window_boundary_overlap.overrides.%s` matches no output variable", pattern)
-            missing = [v for v in matches if v not in input_variables]
-            if source == "input" and missing:
-                raise ValueError(
-                    f"`window_boundary_overlap.overrides.{pattern}` is `input`, but {missing} "
-                    "are not model inputs, so there is no input value to keep at the window boundary"
-                )
+
+        # Only a variable's first matching override applies (e.g. `tp: prediction` before `"*": input`),
+        # so only check each variable against that pattern.
+        missing: dict[str, list[str]] = {}
+        for v in output_variables:
+            pattern = self.matching_override(v)
+            if pattern is not None and self.overrides[pattern] == "input" and v not in input_variables:
+                missing.setdefault(pattern, []).append(v)
+        if missing:
+            pattern, variables = next(iter(missing.items()))
+            raise ValueError(
+                f"`window_boundary_overlap.overrides.{pattern}` is `input`, but {variables} "
+                "are not model inputs, so there is no input value to keep at the window boundary"
+            )
 
         return [v for v in output_variables if v in input_variables and self.source(v) == "input"]
 
@@ -415,6 +427,10 @@ class TemporalDownscalerMultiOutRunner(Runner):
                 dataset: torch.from_numpy(np.swapaxes(input_tensor_numpy, -2, -1)[np.newaxis, ...]).to(self.device)
                 for dataset, input_tensor_numpy in input_tensors_numpy.items()
             }
+
+            # Resolve (and validate) the boundary overlap before predicting, so a bad configuration
+            # fails before any step is written instead of at the first predicted boundary.
+            self.boundary_input_variables
 
             LOG.info("Using autocast %s", self.autocast)
 
