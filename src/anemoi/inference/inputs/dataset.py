@@ -40,6 +40,7 @@ class DatasetInput(Input):
         open_dataset_args: tuple[Any, ...],
         open_dataset_kwargs: dict[str, Any],
         grid_indices: Any = None,
+        use_trajectories: bool = False,
         **kwargs: Any,
     ) -> None:
         """Initialize the DatasetInput.
@@ -56,6 +57,8 @@ class DatasetInput(Input):
             Keyword arguments for the dataset.
         grid_indices : Optional[Any]
             Indices to reduce the input grid. If None, the full grid is used.
+        use_trajectories : bool
+            Load forecast dates from a single initialization's step axis.
         **kwargs : Any
             Additional keyword arguments.
         """
@@ -81,6 +84,7 @@ class DatasetInput(Input):
                     the input grid will be reduced accordingly.")
 
         self.grid_indices = slice(None) if grid_indices is None else grid_indices
+        self.use_trajectories = use_trajectories
 
     @cached_property
     def ds(self) -> Any:
@@ -95,6 +99,12 @@ class DatasetInput(Input):
         if self.variables is not None:
             dataset = open_dataset(dataset, select=self.variables)
 
+        expected_dimensions = 5 if self.use_trajectories else 4
+        if len(dataset.shape) != expected_dimensions:
+            raise ValueError(
+                f"Expected {expected_dimensions}-D dataset with use_trajectories={self.use_trajectories}, "
+                f"got shape {dataset.shape}"
+            )
         return dataset
 
     @cached_property
@@ -150,7 +160,7 @@ class DatasetInput(Input):
         else:
             dates = [date + np.timedelta64(h) for h in self.metadata.lagged]
 
-        data = self._load_dates(dates)
+        data = self._load_dates(dates, base_date=date)
 
         if data.shape[2] != 1:
             raise ValueError(f"Ensemble data not supported, got {data.shape[2]} members")
@@ -189,7 +199,11 @@ class DatasetInput(Input):
         State
             The loaded forcings state.
         """
-        data = self._load_dates(dates)  # (date, variables, ensemble, values)
+        if self.use_trajectories:
+            base_date = current_state["date"] - current_state["step"]
+            data = self._load_dates(dates, base_date=base_date)
+        else:
+            data = self._load_dates(dates)  # (date, variables, ensemble, values)
 
         requested_variables = np.array([self.ds.name_to_index[v] for v in self.variables])
         data = data[:, requested_variables]
@@ -210,7 +224,47 @@ class DatasetInput(Input):
             longitudes=self.longitudes,
         )
 
-    def _load_dates(self, dates: list[Date]) -> Any:
+    def _load_dates(self, dates: list[Date], base_date: Date | None = None) -> Any:
+        """Load gridded dates or trajectory steps anchored to a forecast initialization."""
+        if not self.use_trajectories:
+            return self._load_basedates(dates)
+        if base_date is None:
+            raise ValueError("`base_date` is required for trajectory input")
+        return self._load_trajectories(dates, base_date)
+
+    def _load_trajectories(self, dates: list[Date], base_date: Date) -> Any:
+        """Return (dates, variables, members, cells), preserving requested date order.
+
+        Preserve the old input's initialization/history convention: dates at or
+        before initialization use the first stored step of that date's trajectory.
+        Future dates use exact lead-time labels, which need not start at zero.
+        """
+        if not dates:
+            raise ValueError("At least one date is required for trajectory input")
+        base_date = np.datetime64(base_date)
+
+        def index_for(values, value, axis):
+            indices = np.flatnonzero(values == value)
+            if len(indices) != 1:
+                raise ValueError(
+                    f"Expected one matching {axis} for {value}, found {len(indices)} in dataset {self.ds}"
+                )
+            return int(indices[0])
+
+        base_index = index_for(self.ds.base_dates, base_date, "base date")
+        data = []
+        for requested_date in dates:
+            requested_date = np.datetime64(requested_date)
+            if requested_date <= base_date:
+                date_index = index_for(self.ds.base_dates, requested_date, "base date")
+                step_index = 0
+            else:
+                date_index = base_index
+                step_index = index_for(self.ds.steps, requested_date - base_date, "forecast step")
+            data.append(self.ds[date_index, :, :, step_index, :])
+        return np.stack(data, axis=0)
+
+    def _load_basedates(self, dates: list[Date]) -> Any:
         """Load the data for the given dates.
 
         Parameters
@@ -265,6 +319,7 @@ class DatasetInputArgsKwargs(DatasetInput):
         pre_processors: list[ProcessorConfig] | None = None,
         grid_indices=None,
         purpose: str | None = None,
+        use_trajectories: bool = False,
         **kwargs: Any,
     ) -> None:
         """Initialize the DatasetInputArgsKwargs.
@@ -277,6 +332,8 @@ class DatasetInputArgsKwargs(DatasetInput):
             Metadata corresponding to the dataset this input is handling.
         use_original_paths : bool
             Whether to use original paths.
+        use_trajectories : bool
+            Load forecast dates from a trajectory's step axis.
         """
 
         check_variables_compatibility = multi_datasets_config(
@@ -311,6 +368,7 @@ class DatasetInputArgsKwargs(DatasetInput):
             open_dataset_args=args,
             open_dataset_kwargs=kwargs,
             purpose=purpose,
+            use_trajectories=use_trajectories,
         )
 
 
