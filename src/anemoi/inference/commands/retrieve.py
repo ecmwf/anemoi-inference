@@ -15,6 +15,7 @@ import sys
 from argparse import ArgumentParser
 from argparse import Namespace
 from collections.abc import Callable
+from contextlib import nullcontext
 from typing import Any
 
 from anemoi.utils.dates import frequency_to_timedelta
@@ -299,18 +300,15 @@ class RetrieveCmd(Command):
         if len(requests) > 1:
             requests[0]["target"] = args.target
 
-        if args.output and args.output != "-":
-            f = open(args.output, "w")
-        else:
-            f = sys.stdout
+        output = open(args.output, "w") if args.output and args.output != "-" else nullcontext(sys.stdout)
+        with output as f:
+            if args.mars:
+                # Write requests in MARS format
+                for i, request in enumerate(requests):
+                    print_request(args.verb, request, file=f)
 
-        if args.mars:
-            # Write requests in MARS format
-            for i, request in enumerate(requests):
-                print_request(args.verb, request, file=f)
-
-        else:
-            json.dump(requests, f, indent=4)
+            else:
+                json.dump(requests, f, indent=4)
 
 
 def _patch_scda(request: dict[str, Any]) -> None:
