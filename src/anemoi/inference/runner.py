@@ -16,6 +16,7 @@ import os
 import sys
 import warnings
 from collections.abc import Generator
+from contextlib import closing
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Literal, Union
 
@@ -725,17 +726,8 @@ class Runner(Context):
         )
 
     ###########################################################################################################
-    def execute(self) -> None:
-        """Execute the runner."""
-
-        if self.config.description is not None:
-            LOG.info("%s", self.config.description)
-
-        lead_time = to_timedelta(self.config.lead_time)
-
-        # This may be used by Output objects to compute the step
-        self.lead_time = lead_time
-        self.time_step = self.checkpoint.timestep
+    def create_input_states(self) -> tuple[dict[str, State], dict[str, State]]:
+        """Create the input states and the reduced initial states of each dataset, then call `input_states_hook`."""
 
         # In case the constant forcings are from another input, combine them here
         # So that they are in considered in the `write_initial_state`
@@ -782,22 +774,38 @@ class Runner(Context):
                 )
             )
 
+        # This hook is needed for the coupled runner
+        self.input_states_hook(input_constants_states)
+
+        return input_states, initial_states
+
+    def processed_states(
+        self,
+        *,
+        input_states: dict[str, State],
+        initial_states: dict[str, State],
+        lead_time: str | int | datetime.timedelta,
+    ) -> Generator[dict[str, State], None, None]:
+        """Yield the initial states, then the states of every step of `run`, after the top-level post-processors.
+
+        Empty states are left out.
+        """
+
+        processed: dict[str, State] = {}
+        for dataset, state in initial_states.items():
             # Top-level post-processors on the other hand are applied on State and are executed here.
             LOG.info(f"[{dataset}] Top-level post-processors: {self.post_processors[dataset]}")
 
             for processor in self.post_processors[dataset]:
-                initial_states[dataset] = processor.process(initial_states[dataset])
+                state = processor.process(state)
 
-        # This hook is needed for the coupled runner
-        self.input_states_hook(input_constants_states)
+            state.setdefault("step", datetime.timedelta(0))
+            processed[dataset] = state
 
-        for dataset, state in initial_states.items():
-            self.outputs[dataset].open(initial_states[dataset])
-
-            LOG.info(f"[{dataset}] write_initial_state: {self.outputs[dataset]}")
-            self.outputs[dataset].write_initial_state(state)
+        yield processed
 
         for states in self.run(input_states=input_states, lead_time=lead_time):
+            processed = {}
             for dataset, state in states.items():
                 if not state["fields"]:
                     LOG_ONCE.info(f"[{dataset}] Empty model output: skipping output and post-processors.")
@@ -807,7 +815,35 @@ class Runner(Context):
                 for processor in self.post_processors[dataset]:
                     state = processor.process(state)
 
-                self.outputs[dataset].write_state(state)
+                processed[dataset] = state
+
+            yield processed
+
+    def execute(self) -> None:
+        """Execute the runner."""
+
+        if self.config.description is not None:
+            LOG.info("%s", self.config.description)
+
+        lead_time = to_timedelta(self.config.lead_time)
+
+        # This may be used by Output objects to compute the step
+        self.lead_time = lead_time
+        self.time_step = self.checkpoint.timestep
+
+        input_states, initial_states = self.create_input_states()
+        with closing(
+            self.processed_states(input_states=input_states, initial_states=initial_states, lead_time=lead_time)
+        ) as processed:
+            for dataset, state in next(processed).items():
+                self.outputs[dataset].open(state)
+
+                LOG.info(f"[{dataset}] write_initial_state: {self.outputs[dataset]}")
+                self.outputs[dataset].write_initial_state(state)
+
+            for states in processed:
+                for dataset, state in states.items():
+                    self.outputs[dataset].write_state(state)
 
         for output in self.outputs.values():
             output.close()
