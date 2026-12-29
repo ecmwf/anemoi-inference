@@ -34,7 +34,7 @@ from anemoi.transform.variables import Variable
 from earthkit.data.utils.dates import to_datetime
 
 from anemoi.inference.context import Context
-from anemoi.inference.metadata import Metadata
+from anemoi.inference.metadata import InferenceMetadata
 from anemoi.inference.provenance import PARTIAL_SUFFIX, OutputManifest
 from anemoi.inference.types import Date, FloatArray, State
 from anemoi.inference.utils.templating import render_template
@@ -65,7 +65,7 @@ class RawInput(Input):
     def __init__(
         self,
         context: Context,
-        metadata: Metadata,
+        metadata: InferenceMetadata,
         *,
         dir: Path,
         manifest: OutputManifest | None = None,
@@ -81,7 +81,7 @@ class RawInput(Input):
         ----------
         context : Context
             The context in which the input is used.
-        metadata : Metadata
+        metadata : InferenceMetadata
             Metadata corresponding to the dataset this input is handling.
         dir : Path
             The directory containing the raw ``.npz`` files.
@@ -273,7 +273,7 @@ class RawInput(Input):
         _, latitudes, longitudes = loaded[0]
         loaded = [entry for entry, _, _ in loaded]
 
-        typed_variables = self.metadata.typed_variables
+        typed_variables = self.metadata.data.typed_variables()
 
         fields: dict[str, FloatArray] = {}
         state_variables: dict[str, Variable] = {}

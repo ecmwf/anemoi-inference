@@ -19,7 +19,7 @@ import earthkit.data as ekd
 import numpy as np
 
 from anemoi.inference.context import Context
-from anemoi.inference.metadata import Metadata
+from anemoi.inference.metadata import InferenceMetadata
 from anemoi.inference.types import DataRequest, FloatArray, ProcessorConfig
 
 from ..decorators import ensure_path, format_dataset_name, main_argument, supports_parallel_output
@@ -117,7 +117,7 @@ class GribIoOutput(BaseGribOutput):
     def __init__(
         self,
         context: Context,
-        metadata: Metadata,
+        metadata: InferenceMetadata,
         *,
         out: Path | IOBase,
         post_processors: list[ProcessorConfig] | None = None,
@@ -141,7 +141,7 @@ class GribIoOutput(BaseGribOutput):
         ----------
         context : Context
             The context.
-        metadata : Metadata
+        metadata : InferenceMetadata
             Metadata corresponding to the dataset this output is handling.
         out : Union[Path, IOBase]
             Path or file-like object to write the grib data to.
@@ -327,7 +327,7 @@ class GribFileOutput(GribIoOutput):
     def __init__(
         self,
         context: Context,
-        metadata: Metadata,
+        metadata: InferenceMetadata,
         *,
         path: Path,
         post_processors: list[ProcessorConfig] | None = None,
@@ -351,7 +351,7 @@ class GribFileOutput(GribIoOutput):
         ----------
         context : Context
             The context.
-        metadata : Metadata
+        metadata : InferenceMetadata
             Metadata corresponding to the dataset this output is handling.
         path : Path
             Path to the grib file to write the data to.

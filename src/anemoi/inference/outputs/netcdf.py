@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from anemoi.inference.context import Context
-from anemoi.inference.metadata import Metadata
+from anemoi.inference.metadata import InferenceMetadata
 from anemoi.inference.types import ProcessorConfig, State
 
 from ..decorators import ensure_path, format_dataset_name, main_argument, supports_parallel_output
@@ -45,7 +45,7 @@ class NetCDFOutput(Output):
     def __init__(
         self,
         context: Context,
-        metadata: Metadata,
+        metadata: InferenceMetadata,
         *,
         path: Path,
         variables: OutputVariableConfigUnion = None,

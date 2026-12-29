@@ -34,6 +34,7 @@ classifiers = [
 ]
 dynamic = [ "version" ]
 dependencies = [
+  "anemoi-metadata @ git+https://github.com/ecmwf/anemoi-core@add_metadata_package#subdirectory=metadata",
   # TODO: pin anemoi-transform prior to releasing the first version with earthkit 1.0 support
   "anemoi-transform",
   "anemoi-utils[provenance,text]>=0.5.14",
