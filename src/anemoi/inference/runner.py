@@ -41,7 +41,7 @@ from anemoi.inference.post_processors import create_post_processor
 from anemoi.inference.pre_processors import create_pre_processor
 from anemoi.inference.processor import Processor
 from anemoi.inference.tensors import TensorHandler
-from anemoi.inference.types import FloatArray, State
+from anemoi.inference.types import DataRequest, FloatArray, State
 
 from .checkpoint import Checkpoint
 from .context import Context
@@ -687,14 +687,29 @@ class Runner(Context):
                         if (s == 0 and self.verbosity > 0) or self.verbosity > 1:
                             handler._print_input_tensor(f"[{dataset}] Next input tensor", input_tensors_torch[dataset])
 
-    def patch_data_request(self, request: dict, dataset_name: str) -> dict:
-        for p in self.pre_processors[dataset_name]:
-            request = p.patch_data_request(request)
+    def patch_data_request(self, request: DataRequest, dataset_name: str) -> list[DataRequest]:
+        """Patch the data request using the pre-processors of a dataset.
 
-        for p in self.post_processors[dataset_name]:
-            request = p.patch_data_request(request)
+        Only pre-processors patch data requests, post-processors are not used.
 
-        return request
+        Parameters
+        ----------
+        request : DataRequest
+            The data request.
+        dataset_name : str
+            The name of the dataset.
+
+        Returns
+        -------
+        list[DataRequest]
+            The patched data requests, as a processor may split a request into several.
+        """
+        requests = [request]
+
+        for processor in self.pre_processors[dataset_name]:
+            requests = [out for req in requests for out in processor.patch_data_requests(req)]
+
+        return requests
 
     def _configure_parallel_runner(self: "ParallelRunnerMixin") -> None:
         """Configure the parallel runner (only applies when using the `parallel` runner).

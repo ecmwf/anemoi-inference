@@ -21,6 +21,7 @@ Some of these type could be moved to anemoi.utils.types or anemoi.transform.type
 State = dict[str, Any]
 """A dictionary that represents the state of a model."""
 
+
 DataRequest = dict[str, Any]
 """A dictionary that represent a data request, like MARS, CDS, OpenData, ..."""
 
