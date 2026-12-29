@@ -20,9 +20,7 @@ import numpy as np
 
 from anemoi.inference.lazy import torch
 
-from ..decorators import main_argument
-from ..runners.default import DefaultRunner
-from . import runner_registry
+from . import ModifyingModelSource, model_modifier_registry
 
 LOG = logging.getLogger(__name__)
 
@@ -131,16 +129,18 @@ def get_updated_supporting_arrays(
     return updated_supporting_arrays
 
 
-@runner_registry.register("external_graph")
-@main_argument("graph")
-class ExternalGraphRunner(DefaultRunner):
-    """Runner where the graph saved in the checkpoint is replaced by an externally provided one.
-    Currently only supported as an extension of the default runner.
+@model_modifier_registry.register("external_graph")
+class ExternalGraphModelSource(ModifyingModelSource):
+    """Model source where the graph saved in the checkpoint is replaced by an externally provided one.
+    Currently only supported for legacy single-dataset checkpoints.
     """
+
+    # the model is rebuilt on the cpu, see `modify`
+    load_device = "cpu"
 
     def __init__(
         self,
-        config: dict,
+        source: str | dict,
         graph: str,
         *,
         output_mask: dict | None = {},
@@ -149,12 +149,12 @@ class ExternalGraphRunner(DefaultRunner):
         updated_number_of_grid_points: str | int | None = None,
         check_state_dict: bool | None = True,
     ) -> None:
-        """Initialise the ExternalGraphRunner.
+        """Initialise the ExternalGraphModelSource.
 
         Parameters
         ----------
-        config : Configuration
-            Configuration for the runner.
+        source : str | dict
+            Configuration of the underlying model source, which may itself be a modifier.
         graph : str
             Path to the external graph.
         output_mask : dict | None
@@ -177,13 +177,25 @@ class ExternalGraphRunner(DefaultRunner):
         check_state_dict: bool | None
             Boolean specifying if reconstruction of statedict happens as expeceted.
         """
-        super().__init__(config)
-        # TODO: multi-dataset checkpoint support
-        assert not self.checkpoint.multi_dataset, (
-            "ExternalGraphRunner currently only supports legacy single-dataset checkpoints, trained with `anemoi-training<0.9` and `anemoi-models<0.12`"
-        )
+        super().__init__(source)
         self.check_state_dict = check_state_dict
         self.graph_path = graph
+        self.output_mask = output_mask
+        self.graph_dataset = graph_dataset
+        self.update_supporting_arrays = update_supporting_arrays
+        self.updated_number_of_grid_points = updated_number_of_grid_points
+
+    def modify_metadata(self, metadata) -> None:
+        # TODO: multi-dataset checkpoint support
+        assert not (
+            "metadata_inference" in metadata._metadata and "dataset_names" in metadata._metadata["metadata_inference"]
+        ), (
+            "ExternalGraphModelSource currently only supports legacy single-dataset checkpoints, trained with `anemoi-training<0.9` and `anemoi-models<0.12`"
+        )
+        output_mask = self.output_mask
+        graph_dataset = self.graph_dataset
+        update_supporting_arrays = self.update_supporting_arrays
+        updated_number_of_grid_points = self.updated_number_of_grid_points
 
         # If graph was build on other dataset, we need to adapt the dataloader
         if graph_dataset is not None:
@@ -194,7 +206,7 @@ class ExternalGraphRunner(DefaultRunner):
                 "The external graph was built using a different anemoi-dataset than that in the checkpoint. "
                 "Patching metadata to ensure correct data loading."
             )
-            self.checkpoint._metadata.patch(
+            metadata.patch(
                 {
                     "config": {"dataloader": {"dataset": graph_dataset}},
                     "dataset": {"shape": graph_ds.shape},
@@ -202,23 +214,25 @@ class ExternalGraphRunner(DefaultRunner):
             )
 
             # had to use private attributes because cached properties cause problems
-            self.checkpoint._metadata._supporting_arrays.update(graph_ds.supporting_arrays())
-            if _grid_indices := self.checkpoint._metadata._grid_indices:
+            metadata._supporting_arrays.update(graph_ds.supporting_arrays())
+            if _grid_indices := metadata._grid_indices:
                 num_grid_points = len(_grid_indices)
             else:
                 num_grid_points = graph_ds.shape[-1]
-            self.checkpoint._metadata.number_of_grid_points = num_grid_points
+            metadata.number_of_grid_points = num_grid_points
+            # also store it explicitly, so that it survives when the metadata is rebuilt from the raw dicts
+            metadata.patch({"dataset": {"number_of_grid_points": num_grid_points}})
 
         # Check if the external graph has the 'indices_connected_nodes' attribute
         # If so adapt dataloader and add supporting array
-        data = self.checkpoint._metadata._config.graph.data
+        data = metadata._config.graph.data
         assert data in self.graph.node_types, f"Node type {data} not found in external graph."
         if "indices_connected_nodes" in self.graph[data]:
             LOG.info(
                 "The external graph has the 'indices_connected_nodes' attribute."
                 "Patching metadata with MaskedGrid 'grid_indices' to ensure correct data loading."
             )
-            self.checkpoint._metadata.patch(
+            metadata.patch(
                 {
                     "config": {
                         "dataloader": {
@@ -233,12 +247,12 @@ class ExternalGraphRunner(DefaultRunner):
             )
             LOG.info("Moving 'indices_connected_nodes' from external graph to supporting arrays as 'grid_indices'.")
             indices_connected_nodes = self.graph[data]["indices_connected_nodes"].numpy()
-            self.checkpoint._metadata._supporting_arrays["grid_indices"] = indices_connected_nodes.squeeze()
+            metadata._supporting_arrays["grid_indices"] = indices_connected_nodes.squeeze()
 
         if output_mask:
             nodes = output_mask["nodes_name"]
             attribute = output_mask["attribute_name"]
-            self.checkpoint._metadata._supporting_arrays["output_mask"] = self.graph[nodes][attribute].numpy().squeeze()
+            metadata._supporting_arrays["output_mask"] = self.graph[nodes][attribute].numpy().squeeze()
             LOG.info(
                 "Moving attribute '%s' of nodes '%s' from external graph to supporting arrays as 'output_mask'.",
                 attribute,
@@ -246,14 +260,14 @@ class ExternalGraphRunner(DefaultRunner):
             )
 
         if update_supporting_arrays is not None:
-            self.checkpoint._metadata._supporting_arrays.update(
-                get_updated_supporting_arrays(update_supporting_arrays, self.graph)
-            )
+            metadata._supporting_arrays.update(get_updated_supporting_arrays(update_supporting_arrays, self.graph))
 
         if updated_number_of_grid_points is not None:
             if isinstance(updated_number_of_grid_points, str):
                 updated_number_of_grid_points = len(self.graph["data"][updated_number_of_grid_points])
-            self.checkpoint._metadata.number_of_grid_points = updated_number_of_grid_points
+            metadata.number_of_grid_points = updated_number_of_grid_points
+            # also store it explicitly, so that it survives when the metadata is rebuilt from the raw dicts
+            metadata.patch({"dataset": {"number_of_grid_points": updated_number_of_grid_points}})
             LOG.info(
                 "Updated number of grid points in the checkpoint metadata to %s.",
                 updated_number_of_grid_points,
@@ -269,17 +283,13 @@ class ExternalGraphRunner(DefaultRunner):
         LOG.info("Loading external graph from path %s.", graph_path)
         return torch.load(graph_path, map_location="cpu", weights_only=False)
 
-    @cached_property
-    def model(self):
-        # load the model from the checkpoint
-        device = self.device
-        self.device = "cpu"
-        model_instance = super().model
+    def modify(self, model):
+        model_instance = model
         state_dict_ckpt = deepcopy(model_instance.state_dict())
 
         # rebuild the model with the new graph
         model_instance.graph_data = self.graph
-        model_instance.config = self.checkpoint._metadata._config
+        model_instance.config = self._metadata._config
         model_instance._build_model()
 
         # reinstate the weights, biases and normalizer from the checkpoint
@@ -291,5 +301,4 @@ class ExternalGraphRunner(DefaultRunner):
         )
 
         LOG.info("Successfully built model with external graph and reassigned model weights!")
-        self.device = device
-        return model_instance.to(self.device)
+        return model_instance

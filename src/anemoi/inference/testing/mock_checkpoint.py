@@ -79,6 +79,7 @@ def mock_load_metadata(path: str | None, *, supporting_arrays: bool = True) -> t
     if path is None:
         metadata = SIMPLE_METADATA
     else:
+        path = os.fspath(path)  # `torch.load` is called with a `Path`
         if not os.path.isabs(path):
             path = files_for_tests(path)
         name, _ = os.path.splitext(path)

@@ -14,6 +14,7 @@ import json
 import os
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from anemoi.utils.checkpoints import save_metadata
@@ -40,10 +41,26 @@ def fake_checkpoints(func: Callable[..., Any]) -> Callable[..., Any]:
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         from unittest.mock import MagicMock, patch
 
+        from anemoi.inference.models.sources.file import FileModelSource
+
         from .mock_checkpoint import MockRunConfiguration, mock_load_metadata, mock_torch_load
 
+        def getsize(path: Any) -> int:
+            # Mocked checkpoints are often not real files
+            try:
+                return os.path.getsize(path)
+            except FileNotFoundError:
+                return 0
+
+        # `BaseModelSource.load` stats the file. Only that module's view of `os` is replaced, so the
+        # real `load` still runs and calls whatever `torch.load` is patched at that point.
+        model_source_os = SimpleNamespace(path=SimpleNamespace(getsize=getsize))
+
         with (
-            patch("anemoi.inference.checkpoint.load_metadata", mock_load_metadata),
+            patch("anemoi.inference.model_source.os", model_source_os),
+            patch("anemoi.inference.model_source.load_metadata", mock_load_metadata),
+            # Mocked checkpoints are often not real files: resolve their path without checking it exists
+            patch.object(FileModelSource, "path", property(lambda self: self._path)),
             patch("anemoi.inference.provenance.validate_environment", MagicMock()),
             patch("torch.load", mock_torch_load),
             patch("anemoi.inference.metadata.USE_LEGACY", True),

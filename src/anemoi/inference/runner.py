@@ -339,27 +339,9 @@ class Runner(Context):
                         pass
             LOG.info("Preloading checkpoint: %s/s", bytes_to_human(size / t.elapsed))
 
-        with Timer(f"Loading {self.checkpoint}") as t:
-            LOG.info("Device is '%s'", self.device)
-            LOG.info("Loading model from %s", self.checkpoint.path)
-
-            try:
-                model = torch.load(self.checkpoint.path, map_location=self.device, weights_only=False).to(self.device)
-            except RuntimeError:
-                # This happens when the no GPU is available
-                raise
-            except Exception as e:  # Wildcard exception to catch all errors
-                validation_result = self.checkpoint.validate_environment(on_difference="return")
-                e.add_note("Model failed to load, check the stack trace above this message to find the real error")
-                e.add_note("Is your environment valid?:\n" + str(validation_result))
-                raise e
-            # model.set_inference_options(**self.inference_options)
-            assert getattr(model, "runner", None) is None, model.runner
-
-            LOG.info("Loading checkpoint: %s/s", bytes_to_human(size / t.elapsed))
-
-            model.runner = self
-            return model
+        model = self.checkpoint.load(device=self.device)
+        model.runner = self
+        return model
 
     def predict_step(
         self,

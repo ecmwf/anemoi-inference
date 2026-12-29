@@ -42,6 +42,7 @@ dependencies = [
   "deprecation",
   "earthkit-data>=1",
   "eccodes>=2.38.3",
+  "fsspec>=2026.9",
   "numpy",
   "omegaconf>=2.2,<2.4",
   "packaging",

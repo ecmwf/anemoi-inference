@@ -10,13 +10,13 @@
 
 import datetime
 import logging
+import os
 from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal
 
-from anemoi.utils.checkpoints import load_metadata
-
 from anemoi.inference.config.utils import multi_datasets_config
+from anemoi.inference.models import create_model_source
 
 from .metadata import Metadata, MetadataFactory, MultiDatasetMetadata, SingleDatasetMetadata
 
@@ -49,47 +49,12 @@ def get_multi_dataset_metadata(
     }
 
 
-def _download_huggingfacehub(huggingface_config: Any) -> str:
-    """Download model from huggingface.
-
-    Parameters
-    ----------
-    huggingface_config : dict or str
-        Configuration for downloading from huggingface.
-
-    Returns
-    -------
-    str
-        Path to the downloaded model.
-    """
-    try:
-        from huggingface_hub import hf_hub_download, snapshot_download
-    except ImportError as e:
-        raise ImportError("Could not import `huggingface_hub`, please run `pip install huggingface_hub`.") from e
-
-    if isinstance(huggingface_config, str):
-        huggingface_config = {"repo_id": huggingface_config}
-
-    if "filename" in huggingface_config:
-        return str(hf_hub_download(**huggingface_config))
-
-    repo_path = Path(snapshot_download(**huggingface_config))
-    ckpt_files = list(repo_path.glob("*.ckpt"))
-
-    if len(ckpt_files) == 1:
-        return str(ckpt_files[0])
-    else:
-        raise ValueError(
-            f"None or Multiple ckpt files found in repo, {ckpt_files}.\nCannot pick one to load, please specify `filename`."
-        )
-
-
 class Checkpoint:
     """Represents an inference checkpoint."""
 
     def __init__(
         self,
-        source: str | Metadata | dict[Literal["huggingface"], str | dict],
+        source: str | os.PathLike | dict,
         *,
         metadata_base: type[Metadata] = Metadata,
         patch_metadata: dict[str, Any] | None = None,
@@ -98,14 +63,16 @@ class Checkpoint:
 
         Parameters
         ----------
-        source : str | Metadata | dict[Literal["huggingface"], str | dict]
-            The source of the checkpoint as a path, a metadata object, or huggingface mapping.
+        source : str | os.PathLike | dict
+            The source of the checkpoint: a local path (string or path-like), a fsspec URL
+            (string containing ``://``), or a model-source config mapping such as
+            ``{"huggingface": ...}``, ``{"fsspec": ...}`` or ``{"file": ...}``.
         metadata_base : type[Metadata], optional
             The base class for the checkpoint's metadata object, useful for overriding task/runner-specific metadata.
         patch_metadata : dict[str, Any], optional
             Metadata to patch the checkpoint with, by default None.
         """
-        self._source = source
+        self.source = create_model_source(source)
         self.metadata_base = metadata_base
         self.patch_metadata = patch_metadata
 
@@ -120,29 +87,29 @@ class Checkpoint:
         return f"Checkpoint({self.path})"
 
     @cached_property
-    def path(self) -> str:
+    def path(self) -> Path:
         """Get the path to the checkpoint."""
-        import json
+        return self.source.path
 
+    def load(self, device=None):
+        """Get the model associated with the checkpoint."""
         try:
-            path = json.loads(self._source)
-        except Exception:
-            path = self._source
-
-        if isinstance(path, (Path, str)):
-            return str(path)
-        elif isinstance(path, dict):
-            if "huggingface" in path:
-                return _download_huggingfacehub(path["huggingface"])
-            pass
-        raise TypeError(f"Cannot parse model path: {path}. It must be a path or dict")
+            return self.source.load(device=device)
+        except RuntimeError:
+            # This happens when the no GPU is available
+            raise
+        except Exception as e:  # Wildcard exception to catch all errors
+            validation_result = self.validate_environment(on_difference="return")
+            e.add_note("Model failed to load, check the stack trace above this message to find the real error")
+            e.add_note("Is your environment valid?:\n" + str(validation_result))
+            raise e
 
     @cached_property
     def _metadata(self) -> Metadata:
         """Get the metadata."""
 
-        if isinstance(self._source, Metadata):
-            return self._source
+        # if isinstance(self.source, Metadata):
+        #     return self.source
 
         # for multi-dataset checkpoints, we assume that metadata attributes accessed via the checkpoint
         # are shared across datasets and we can use the metadata of the first dataset.
@@ -155,7 +122,7 @@ class Checkpoint:
 
     @cached_property
     def _raw_metadata(self) -> tuple[dict, dict]:
-        return load_metadata(self.path, supporting_arrays=True)
+        return self.source.load_metadata(supporting_arrays=True)
 
     @cached_property
     def multi_dataset(self) -> bool:
