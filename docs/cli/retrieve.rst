@@ -29,6 +29,24 @@ The command outputs either:
 This command is commonly used in operational workflows where data retrieval
 and model inference are separate steps.
 
+The requests cover everything a full run needs, up to the ``lead_time`` of
+the configuration, for each of the inputs of the run:
+
+- the prognostic input: the initial (lagged) dates
+- the constant forcings input: the start date only
+- the dynamic forcings input: the initial dates and every date of the
+  rollout (for a temporal downscaler, the boundary of every window)
+
+Each input patches its own requests, for example with ``from_forecast``,
+which converts the dates to forecast steps. The requests always cover every
+step up to the lead time.
+
+The requests have the settings of the inputs, as in a retrieval: the
+``mars`` and ``fdb`` inputs apply their own keywords (``class``, ``type``,
+``stream``, ``expver``, ``grid``, ``area``, ...), so ``--extra`` is only
+needed to override them. The date is the ``--date`` argument if given,
+otherwise the ``date`` of the configuration.
+
 .. argparse::
    :module: anemoi.inference.__main__
    :func: create_parser
@@ -94,18 +112,17 @@ Save to File
 
    anemoi-inference retrieve config.yaml --date 2025-01-01T00 --output requests.json
 
-Generate Requests for Forecast Dates (Forcings)
-================================================
+Generate Requests for Forcings Only
+====================================
 
 .. code-block:: bash
 
    anemoi-inference retrieve config.yaml \
        --date 2025-01-01T00 \
-       --forecast-dates \
        --include forcing
 
-This generates requests for all timesteps from the initial date through the
-lead time, useful for time-varying forcing data.
+The requests cover every step from the initial date through the lead time,
+useful for time-varying forcing data.
 
 Bulk Staging with Multiple Dates
 =================================
@@ -118,6 +135,12 @@ Bulk Staging with Multiple Dates
    echo "2025-01-01T12" >> dates.txt
 
    anemoi-inference retrieve config.yaml --staging-dates dates.txt --mars
+
+.. note::
+
+   With ``--staging-dates``, the forecast inputs (``from_forecast``) use the
+   ``date`` of the configuration as the start of their run, not the staging
+   dates.
 
 Exclude Computed Variables
 ===========================

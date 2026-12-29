@@ -17,9 +17,10 @@ from earthkit.data.utils.dates import to_datetime
 
 from anemoi.inference.context import Context
 from anemoi.inference.metadata import Metadata
-from anemoi.inference.types import DataRequest, Date, ProcessorConfig, State
+from anemoi.inference.types import DataRequest, Date, ProcessorConfig
 
 from . import input_registry
+from .ekd import RequestInput
 from .grib import GribInput
 
 LOG = logging.getLogger(__name__)
@@ -127,30 +128,15 @@ def postproc(grid: str | list[float] | None, area: list[float] | str | None) -> 
     return pproc
 
 
-def retrieve(
-    requests: list[dict[str, Any]],
-    grid: str | list[float] | None,
-    area: list[float] | None,
-    patch: Any | None = None,
-    log: bool = True,
-    **kwargs: Any,
-) -> Any:
-    """Retrieve data from MARS.
+def retrieve(requests: list[dict[str, Any]], log: bool = True) -> Any:
+    """Send the requests to MARS.
 
     Parameters
     ----------
     requests : List[Dict[str, Any]]
         The list of requests to be retrieved.
-    grid : Optional[Union[str, List[float]]]
-        The grid for the retrieval.
-    area : Optional[List[float]]
-        The area for the retrieval.
-    patch : Optional[Any], optional
-        Optional patch for the request, by default None.
     log : bool, optional
         Whether to log the requests, by default True.
-    **kwargs : Any
-        Additional keyword arguments.
 
     Returns
     -------
@@ -170,23 +156,12 @@ def retrieve(
 
         return ",".join(f"{k}={v}" for k, v in mars.items())
 
-    pproc = postproc(grid, area)
-
     result = ekd.from_source("empty").to_fieldlist()
     for r in requests:
-        if r.get("class") in ("rd", "ea"):
-            r["class"] = "od"
-
         # ECMWF operational data has stream oper for 00 and 12 UTC and scda for 06 and 18 UTC
 
         if r.get("type") == "fc" and r.get("stream") == "oper" and r["time"] in ("0600", "1800"):
             r["stream"] = "scda"
-
-        r.update(pproc)
-        r.update(kwargs)
-
-        if patch:
-            r = patch(r)
 
         LOG.debug("%s", _(r))
 
@@ -196,7 +171,7 @@ def retrieve(
 
 
 @input_registry.register("mars")
-class MarsInput(GribInput):
+class MarsInput(GribInput, RequestInput):
     """Get input fields from MARS."""
 
     trace_name = "mars"
@@ -212,6 +187,7 @@ class MarsInput(GribInput):
         pre_processors: list[ProcessorConfig] | None = None,
         namer: Any | None = None,
         purpose: str | None = None,
+        from_forecast: bool = False,
         **kwargs: Any,
     ) -> None:
         """Initialize the MarsInput.
@@ -230,6 +206,12 @@ class MarsInput(GribInput):
             Optional list of patches for the input.
         log : bool
             Whether to log the requests to MARS, by default True.
+        pre_processors : list of ProcessorConfig or None, optional
+            The pre-processors to apply to the input.
+        purpose : str or None, optional
+            The purpose of the input.
+        from_forecast : bool
+            Whether to get data from a forecast, i.e. selecting from step.
         **kwargs : Any
             Additional keyword to pass to the request to MARS.
         """
@@ -240,57 +222,28 @@ class MarsInput(GribInput):
             pre_processors=pre_processors,
             purpose=purpose,
             namer=namer,
+            from_forecast=from_forecast or kwargs.get("type", None) == "fc",
         )
 
         self.kwargs = kwargs
         self.patches = patches or []
         self.log = log
 
-    def create_input_state(self, *, dates: list[Date], ref_date_index=-1, **kwargs) -> State:
-        """Create the input state for the given date.
-
-        Parameters
-        ----------
-        dates : list[Date]
-            The list of dates for which to create the input state.
-        ref_date_index : int = -1
-            The index in `dates` to use as reference date for the state.
-        **kwargs : Any
-            Additional keyword arguments.
-
-        Returns
-        -------
-        State
-            The created input state.
-        """
-
-        return self._create_input_state(
-            self.retrieve(
-                self.variables,
-                dates=dates,
-            ),
-            variables=self.variables,
-            dates=dates,
-            ref_date_index=ref_date_index,
-            **kwargs,
-        )
-
-    def retrieve(self, variables: list[str], dates: list[Date]) -> Any:
-        """Retrieve data for the given variables and dates.
+    def build_requests(self, variables: list[str], dates: list[Date]) -> list[DataRequest]:
+        """Build the MARS requests, shifting dates by ``step`` if configured.
 
         Parameters
         ----------
         variables : List[str]
             The list of variables to retrieve.
-        dates : List[Any]
+        dates : List[Date]
             The list of dates for which to retrieve the data.
 
         Returns
         -------
-        Any
-            The retrieved data.
+        list[DataRequest]
+            The list of requests.
         """
-
         if "step" in self.kwargs:
             step = self.kwargs["step"]
             # For now a few assertions to relax later
@@ -301,48 +254,58 @@ class MarsInput(GribInput):
 
             dates = [d - step for d in dates]
 
-        requests = self.metadata.mars_requests(
+        return self.metadata.mars_requests(
             variables=variables,
             dates=dates,
             use_grib_paramid=self.context.use_grib_paramid,
             patch_request=self.patch_data_request,
         )
 
-        if not requests:
-            raise ValueError(f"No requests for {variables} ({dates})")
-
-        kwargs = self.kwargs.copy()
-        kwargs.setdefault("expver", "0001")
-        kwargs.setdefault("grid", self.metadata.grid)
-        kwargs.setdefault("area", self.metadata.area)
-
-        return retrieve(
-            requests,
-            patch=self.patch,
-            log=self.log,
-            **kwargs,
-        )
-
-    def load_forcings_state(self, *, dates: list[Date], current_state: State) -> State:
-        """Load the forcings state for the given variables and dates.
+    def _retrieve(self, requests: list[DataRequest], **kwargs: Any) -> Any:
+        """Retrieve data from MARS for the given requests.
 
         Parameters
         ----------
-        dates : List[Date]
-            The list of dates for which to load the forcings state.
-        current_state : State
-            The current state to be updated with the loaded forcings state.
+        requests : list[DataRequest]
+            The list of requests to retrieve.
+        **kwargs : Any
+            Additional keyword arguments to pass to the retrieval function.
 
         Returns
         -------
         Any
-            The loaded forcings state.
+            The retrieved data.
         """
-        return self._load_forcings_state(
-            self.retrieve(self.variables, dates),
-            dates=dates,
-            current_state=current_state,
+        return retrieve(requests, log=self.log)
+
+    def patch_data_request(self, request: DataRequest) -> list[DataRequest]:
+        """Apply the settings of the input (class, grid, area, keywords, patches) to the expanded requests.
+
+        Parameters
+        ----------
+        request : DataRequest
+            The data request.
+
+        Returns
+        -------
+        list[DataRequest]
+            The patched data requests.
+        """
+        pproc = postproc(
+            self.kwargs.get("grid", self.metadata.grid),
+            self.kwargs.get("area", self.metadata.area),
         )
+        settings = {k: v for k, v in self.kwargs.items() if k not in ("grid", "area")}
+        settings.setdefault("expver", "0001")
+
+        requests: list[DataRequest] = []
+        for r in super().patch_data_request(request):
+            r = {**r, **pproc}
+            if r.get("class") in ("rd", "ea", ["rd"], ["ea"]):
+                r["class"] = "od"
+            r.update(settings)
+            requests.append(self.patch(r))
+        return requests
 
     def patch(self, request: dict[str, Any]) -> dict[str, Any]:
         """Patch the given request with predefined patches.
@@ -358,9 +321,15 @@ class MarsInput(GribInput):
             The patched request.
         """
         for match, keys in self.patches:
-            if all(request.get(k) == v for k, v in match.items()):
+            for k, v in match.items():
+                current = request.get(k)
+                # A value that is a list of one is the same as that value
+                if isinstance(current, (list, tuple)) and len(current) == 1:
+                    current = current[0]
+                if current != v:
+                    break
+            else:
                 request.update(keys)
-
         return request
 
     def default_initial_date(self) -> datetime:

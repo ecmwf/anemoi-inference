@@ -233,7 +233,7 @@ class TestCreateInputState5D:
         """At the base date itself, step 0 data should be returned."""
         data = _make_5d_data()
         ds = _MockDataset(data, has_base_dates=True)
-        inp = _make_input(ds, use_trajectories=True)
+        inp = _make_input(ds, from_forecast=True)
 
         date = _DATES[0]
         state = inp.create_input_state(dates=[date])
@@ -250,7 +250,7 @@ class TestLoadForcingsState5D:
         """Dates beyond the base date should be read from the trajectory dimension."""
         data = _make_5d_data()
         ds = _MockDataset(data, has_base_dates=True)
-        inp = _make_input(ds, use_trajectories=True)
+        inp = _make_input(ds, from_forecast=True)
 
         base_date = _DATES[0]
         # Request 6h and 12h after base -> steps 1, 2
@@ -269,7 +269,7 @@ class TestLoadForcingsState5D:
         """Dates <= base should each be loaded at step 0 of their own base date."""
         data = _make_5d_data()
         ds = _MockDataset(data, has_base_dates=True)
-        inp = _make_input(ds, use_trajectories=True)
+        inp = _make_input(ds, from_forecast=True)
 
         base_date = _DATES[2]
         dates = [_DATES[0], _DATES[1]]

@@ -889,6 +889,10 @@ class Metadata(LegacyMixin):
         def ensure_list(req: dict) -> dict:
             # Convert all to lists
             for k, v in req.items():
+                if k in ("area", "grid") and isinstance(v, (list, tuple)):
+                    # Keep the order and repeats (e.g. a grid of 0.25/0.25)
+                    req[k] = list(v)
+                    continue
                 if not isinstance(v, (list, tuple, set)):
                     v = [v]
                 req[k] = sorted(set(v))
