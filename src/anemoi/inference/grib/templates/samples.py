@@ -11,7 +11,7 @@ import logging
 import os
 from typing import Any
 
-import earthkit.data as ekd
+from anemoi.transform import Field, FieldList
 
 from . import IndexTemplateProvider, template_provider_registry
 from .manager import TemplateManager
@@ -32,11 +32,11 @@ class SamplesTemplates(IndexTemplateProvider):
 
         return super().__init__(manager, [*args])
 
-    def load_template(self, grib: str, lookup: dict[str, Any]) -> ekd.Field | None:
+    def load_template(self, grib: str, lookup: dict[str, Any]) -> Field | None:
         template = grib.format(**lookup)
         if not os.path.exists(template):
             LOG.warning(f"Template not found: {template}")
             return None
 
         LOG.debug(f"Loading sample file: {template}")
-        return ekd.from_source("file", template).to_fieldlist()[0]
+        return FieldList.from_source("file", template)[0]

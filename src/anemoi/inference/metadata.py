@@ -16,16 +16,17 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator
 from functools import cached_property
 from types import MappingProxyType as frozendict
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 import deprecation
-import earthkit.data as ekd
 import numpy as np
+from anemoi.transform import Field, FieldList
 from anemoi.transform.variables import Variable
 from anemoi.utils.config import DotDict
 from anemoi.utils.dates import frequency_to_timedelta as to_timedelta
 from anemoi.utils.logs import OnceLogger
 from anemoi.utils.provenance import gather_provenance_info
+from earthkit.data.utils.availability import Availability
 from earthkit.data.utils.dates import to_datetime
 from packaging.version import Version
 
@@ -33,9 +34,6 @@ from anemoi.inference._version import __version__
 from anemoi.inference.types import DataRequest, Date, FloatArray, IntArray
 
 from .legacy import LegacyMixin
-
-if TYPE_CHECKING:
-    from earthkit.data import FieldList
 
 USE_LEGACY = True
 
@@ -542,7 +540,7 @@ class Metadata(LegacyMixin):
         """Return the indices of the variables that are accumulations."""
         return [v.name for v in self.typed_variables.values() if v.is_accumulation]
 
-    def name_fields(self, fields: ekd.FieldList, namer: Callable[..., str] | None = None) -> "FieldList":
+    def name_fields(self, fields: FieldList, namer: Callable[..., str] | None = None) -> "FieldList":
         """Name fields using the provided namer.
 
         Parameters
@@ -566,16 +564,16 @@ class Metadata(LegacyMixin):
 
     def sort_by_name(
         self,
-        fields: ekd.FieldList,
+        fields: FieldList,
         *args: Any,
         namer: Callable[..., Any] | None = None,
         **kwargs: Any,
-    ) -> ekd.FieldList:
+    ) -> FieldList:
         """Sort fields by name.
 
         Parameters
         ----------
-        fields : ekd.FieldList
+        fields : FieldList
             The fields to sort.
         args : Any
             Additional arguments.
@@ -586,7 +584,7 @@ class Metadata(LegacyMixin):
 
         Returns
         -------
-        ekd.FieldList
+        FieldList
             The sorted fields.
         """
         fields = self.name_fields(fields, namer=namer)
@@ -625,7 +623,7 @@ class Metadata(LegacyMixin):
         for key in ambiguous_keys:
             param_levelist_to_name.pop(key, None)
 
-        def namer(field: ekd.Field, metadata: dict[str, Any]) -> str:
+        def namer(field: Field, metadata: dict[str, Any]) -> str:
             param, levelist, levtype = (
                 metadata.get("param"),
                 metadata.get("levelist"),
@@ -841,7 +839,6 @@ class Metadata(LegacyMixin):
         """
         # TODO: this code should could somewhere else
         from anemoi.utils.grib import shortname_to_paramid
-        from earthkit.data.utils.availability import Availability
 
         assert variables, "No variables provided"
 
