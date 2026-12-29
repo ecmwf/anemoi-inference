@@ -37,7 +37,6 @@ class BaseModelSource(ABC):
 
         with Timer(f"Loading {self!r}") as t:
             LOG.info("Device is '%s'", device)
-            LOG.info("Loading model from %s", self.path)
 
             model = torch.load(self.path, map_location=device, weights_only=False).to(device)
 
