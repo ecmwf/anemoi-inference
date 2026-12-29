@@ -171,6 +171,7 @@ class ParallelRunnerMixin(Runner):
             seed = seed_list[0]
 
         torch.manual_seed(seed)
+        self._seed = seed
 
     def predict_step(self, model: Any, input_tensor_torch: "torch.Tensor", **kwargs: Any) -> "torch.Tensor":
         """Performs a prediction step.
