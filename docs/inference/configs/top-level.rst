@@ -12,8 +12,11 @@ checkpoint:
 ===========
 
 The only compulsory option is ``checkpoint``, which specifies the
-checkpoint file. It can be a path to a local file, or a huggingface
-config.
+checkpoint file. It can be a path to a local file (optionally with the
+``file`` source), a URL to a remote file (``fsspec`` source, any
+protocol supported by `fsspec
+<https://filesystem-spec.readthedocs.io>`_), or a Hugging Face
+repository (``huggingface`` source).
 
 .. code:: yaml
 
@@ -21,10 +24,18 @@ config.
 
 .. code:: yaml
 
+   checkpoint: s3://bucket/path/to/checkpoint.ckpt
+
+.. code:: yaml
+
    checkpoint:
       huggingface:
-         repo_id: "ecmwf/aifs-single"
+         repo: "ecmwf/aifs-single"
          filename: "aifs_single_v0.2.1.ckpt"
+         revision: "main" # optional, other options are passed to huggingface_hub
+
+See :ref:`usage-advanced-remote` for the details of each source,
+including caching and storage options for remote files.
 
 .. _top-level-runner:
 

@@ -347,6 +347,9 @@ class Metadata(LegacyMixin):
     @cached_property
     def number_of_grid_points(self) -> int:
         """Return the number of grid points per fields."""
+        # An explicit value in the metadata takes precedence, e.g. set by a model modifier.
+        if (number_of_grid_points := getattr(self, "_dataset", {}).get("number_of_grid_points")) is not None:
+            return number_of_grid_points
         if self._grid_indices is not None:
             return len(self._grid_indices)
         if "latitudes" in self._supporting_arrays:

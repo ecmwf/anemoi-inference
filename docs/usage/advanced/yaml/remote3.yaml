@@ -1,0 +1,2 @@
+# Checkpoint on a remote filesystem, through fsspec
+checkpoint: s3://bucket/path/to/checkpoint.ckpt

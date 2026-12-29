@@ -1,0 +1,8 @@
+# Checkpoint on a remote filesystem, with options
+checkpoint:
+  fsspec:
+    source: s3://bucket/path/to/checkpoint.ckpt
+    simplecache: # options of the local cache
+      cache_storage: /path/to/cache
+    s3: # options of the s3fs filesystem
+      anon: true

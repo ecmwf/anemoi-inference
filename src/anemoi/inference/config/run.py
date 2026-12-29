@@ -12,7 +12,7 @@ from __future__ import annotations
 import datetime
 import logging
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import yaml
 from pydantic import Field, FilePath, field_validator
@@ -29,8 +29,8 @@ class RunConfiguration(Configuration):
 
     description: str | None = None
 
-    checkpoint: str | dict[Literal["huggingface"], dict[str, Any] | str]
-    """A path to an Anemoi checkpoint file."""
+    checkpoint: str | dict[str, Any]
+    """A source of an Anemoi checkpoint file."""
 
     runner: str | dict[str, Any] = "auto"
     """The runner to use. For runners that take extra options, they can be passed here in dictionary format with the runner name as the top level dictionary key. For example, if using `parallel`, the `cluster` option can be set here."""

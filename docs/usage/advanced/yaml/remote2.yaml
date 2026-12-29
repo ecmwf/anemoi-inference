@@ -1,0 +1,7 @@
+# Pin a revision of a huggingface model checkpoint
+checkpoint:
+  huggingface:
+    repo: ecmwf/aifs-single-1.1
+    filename: aifs-single-mse-1.1.ckpt
+    revision: main # a branch, tag or commit hash
+    cache_dir: /path/to/cache

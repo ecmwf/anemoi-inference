@@ -10,6 +10,8 @@
 
 import logging
 
+import pytest
+
 from anemoi.inference.testing import fake_checkpoints
 
 
@@ -73,3 +75,33 @@ if __name__ == "__main__":
         if name.startswith("test_") and callable(obj):
             print(f"Running {name}...")
             obj()
+
+
+@fake_checkpoints
+def test_source_checkpoint_from_path() -> None:
+    """A `SourceCheckpoint` is built from its owner's `Path`, which `create_model_source` must accept."""
+    from pathlib import Path
+
+    from anemoi.inference.checkpoint import Checkpoint, SourceCheckpoint
+
+    owner = Checkpoint("unit/checkpoints/simple.ckpt")
+    assert isinstance(owner.path, Path)
+
+    source = SourceCheckpoint(owner, owner._metadata)
+
+    assert source.path == owner.path
+    assert source._owner is owner
+
+
+@fake_checkpoints
+def test_fake_checkpoints_load_uses_current_torch_load() -> None:
+    """Under `fake_checkpoints`, loading goes through whatever `torch.load` is patched at call time."""
+    from unittest.mock import patch
+
+    from anemoi.inference.checkpoint import Checkpoint
+
+    checkpoint = Checkpoint("unit/checkpoints/simple.ckpt")
+
+    with patch("torch.load", side_effect=AssertionError("torch.load was called")):
+        with pytest.raises(AssertionError, match="torch.load was called"):
+            checkpoint.load(device="cpu")
