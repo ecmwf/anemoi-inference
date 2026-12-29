@@ -40,6 +40,7 @@ ORDERING = (
     "productDefinitionTemplateNumber",
     "eps",
     "number",
+    "stepUnits",
 )
 
 ORDERING = {k: i for i, k in enumerate(ORDERING)}
@@ -85,22 +86,51 @@ def _param(param: Any) -> str:
             return "shortName"
 
 
-def _step_in_hours(step: timedelta) -> int:
-    """Convert a step to hours.
+# Length in seconds of the GRIB `stepUnits` accepted for the encoded steps, by the
+# names and codes ecCodes accepts for the key
+STEP_UNITS_SECONDS: dict[str | int, int] = {
+    "s": 1,
+    13: 1,
+    "m": 60,
+    0: 60,
+    "h": 3600,
+    1: 3600,
+}
+
+
+def _step_in_units(step: timedelta, units: str | int = "h") -> int:
+    """Convert a step to an integer number of `units`.
 
     Parameters
     ----------
     step : timedelta
         The step to convert.
+    units : str | int, optional
+        The GRIB ``stepUnits`` to encode the step in: ``"h"`` (default), ``"m"``
+        or ``"s"``, or their code (1, 0, 13).
 
     Returns
     -------
     int
-        The step in hours.
+        The step in `units`.
+
+    Raises
+    ------
+    ValueError
+        If `units` is not supported, or `step` is not a whole number of `units`.
     """
-    step = step.total_seconds() / 3600
-    assert int(step) == step
-    return int(step)
+    try:
+        unit_seconds = STEP_UNITS_SECONDS[units]
+    except KeyError:
+        raise ValueError(f"Unsupported stepUnits {units!r}: use one of {list(STEP_UNITS_SECONDS)}") from None
+    seconds = step.total_seconds()
+    value = seconds / unit_seconds
+    if int(value) != value:
+        raise ValueError(
+            f"Step {step} is not a whole number of stepUnits={units!r}: set a finer "
+            "`stepUnits` (e.g. 'm' for sub-hourly output) in the GRIB output `encoding`."
+        )
+    return int(value)
 
 
 STEP_TYPE = {
@@ -149,8 +179,12 @@ def encode_time_processing(
     """
     assert edition in (1, 2)
 
+    # Unit of the encoded steps: hours unless the output `encoding` sets `stepUnits`
+    # (e.g. "m" for sub-hourly output).
+    units = result.get("stepUnits", "h")
+
     if variable.time_processing is None:
-        result["step"] = _step_in_hours(step)
+        result["step"] = _step_in_units(step, units)
         result["stepType"] = "instant"
         return
 
@@ -161,7 +195,7 @@ def encode_time_processing(
         start = step - period
         if start < to_timedelta(0):
             LOG.warning(
-                f"Negative start step {_step_in_hours(start)} for variable {variable.name} with period {_step_in_hours(period)} at output step {_step_in_hours(step)}"
+                f"Negative start step {start} for variable {variable.name} with period {period} at output step {step}"
             )
 
             date += start
@@ -174,12 +208,12 @@ def encode_time_processing(
         # backwards compatibility with old transform or if period is missing from the metadata
         start = previous_step
         warnings.warn(
-            f"{variable.name} {variable.time_processing} does not have a period set, using previous_step as start={_step_in_hours(start)}."
+            f"{variable.name} {variable.time_processing} does not have a period set, using previous_step as start={start}."
         )
 
     # give post-processors a chance to modify the start step
-    start = _step_in_hours(start_steps.get(variable.name, start))
-    end = _step_in_hours(step)
+    start = _step_in_units(start_steps.get(variable.name, start), units)
+    end = _step_in_units(step, units)
 
     result["startStep"] = start
     result["endStep"] = end
@@ -390,7 +424,12 @@ def check_encoding(handle: Any, keys: dict[str, Any], first: bool = True) -> Non
             if v < 100:
                 v *= 100
 
-        if isinstance(v, int):
+        if k == "stepUnits":
+            # Set by name ("m") or code (0); compare the unit both stand for.
+            w = handle.get_long(k)
+            if STEP_UNITS_SECONDS.get(v) == STEP_UNITS_SECONDS.get(w):
+                continue
+        elif isinstance(v, int):
             w = handle.get_long(k)
         else:
             w = handle.get(k)

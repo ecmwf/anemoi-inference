@@ -13,6 +13,23 @@ import re
 _TEMPLATE_EXPRESSION_PATTERN = re.compile(r"\{(.*?)\}")
 
 
+def _get(handle: dict, key: str, format_spec: str):
+    """Value of `key` in `handle`, as an integer where a format is given and the
+    GRIB handle holds one.
+
+    ecCodes returns steps that are not in hours as strings with their unit
+    (e.g. ``"10m"`` with ``stepUnits=m``), which a numeric format such as
+    ``{step:03}`` cannot pad. The integer value (10) is used instead.
+    """
+    value = handle.get(key)
+    if format_spec and isinstance(value, str) and hasattr(handle, "get_long"):
+        try:
+            value = handle.get_long(key)
+        except Exception:
+            pass
+    return value
+
+
 def render_template(template: str, handle: dict) -> str:
     """Render a template string with the given keyword arguments.
 
@@ -39,6 +56,6 @@ def render_template(template: str, handle: dict) -> str:
     """
     expressions = _TEMPLATE_EXPRESSION_PATTERN.findall(str(template))
     expr_format = [el.split(":") if ":" in el else [el, ""] for el in expressions]
-    keys = {k[0]: format(handle.get(k[0]), k[1]) for k in expr_format}
+    keys = {k[0]: format(_get(handle, k[0], k[1]), k[1]) for k in expr_format}
     path = str(template).format(**keys)
     return path

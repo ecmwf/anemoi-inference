@@ -32,6 +32,23 @@ The ``grib`` output can be used to specify many more options:
 A dictionary of key/value pairs to add to the encoding of the GRIB
 messages.
 
+By default, steps (``step``, ``startStep`` and ``endStep``) are encoded
+in hours. For models with sub-hourly output, set ``stepUnits`` to encode
+them in minutes (``m``) or seconds (``s``) instead:
+
+.. code:: yaml
+
+   output:
+     grib:
+       path: "output-{date}-{time}-{step:04}.grib"
+       encoding:
+         stepUnits: m
+
+With ``stepUnits: m``, a step of 10 minutes is written as ``step=10``
+and a step of 6 hours as ``step=360``. A step that is not a whole number
+of ``stepUnits`` (for example 10 minutes with the default hours) raises
+an error that asks for a finer unit.
+
 ****************
  check_encoding
 ****************
